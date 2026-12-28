@@ -36,14 +36,14 @@
     <label>Room code <input id="room" autocomplete="off" spellcheck="false" required></label>
     <button id="online">Join match</button>
     <button id="solo" type="button" class="plain">Play solo</button>
-    <p id="controls">WASD move, Shift sprint, Space jump, mouse aim and fire, R reload, V melee, 1 / 2 or wheel switch weapon, Esc release mouse.</p>
+    <p id="controls">WASD move, Shift sprint, Space jump, mouse aim and fire, R reload, V melee, F buy, 1 / 2 or wheel switch weapon, Esc release mouse.</p>
     <p id="message" role="status">Loading game…</p>
   </form>
 </div>
 <script>
   // Query options: server, room (prefill the form); for development also
-  // auto=online|solo, bot=1 (walk in circles), lag=MS (online) and
-  // zombies=N (solo; online it is a server option).
+  // auto=online|solo, bot=1 (walk in circles), lag=MS (online),
+  // and zombies=N, round=N, points=N (solo; online they are server options).
   const $ = id => document.getElementById(id);
   const query = new URLSearchParams(location.search);
   const canvas = $("game");
@@ -106,7 +106,7 @@
     }
   }
   function playSolo() {
-    begin(() => wasmBindings.start_solo(query.has("bot"), query.has("zombies") ? Number(query.get("zombies")) : undefined));
+    begin(() => wasmBindings.start_solo(query.has("bot"), query.toString()));
   }
 
   $("form").addEventListener("submit", event => {

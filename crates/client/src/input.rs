@@ -28,6 +28,7 @@ struct Presses {
     jump: bool,
     reload: bool,
     melee: bool,
+    interact: bool,
     select: Option<WeaponKind>,
 }
 
@@ -74,6 +75,7 @@ fn collect_presses(
         presses.jump |= keys.just_pressed(KeyCode::Space);
         presses.reload |= keys.just_pressed(KeyCode::KeyR);
         presses.melee |= keys.just_pressed(KeyCode::KeyV);
+        presses.interact |= keys.just_pressed(KeyCode::KeyF);
         if keys.just_pressed(KeyCode::Digit1) {
             presses.select = Some(WeaponKind::Pistol);
         }
@@ -81,7 +83,7 @@ fn collect_presses(
             presses.select = Some(WeaponKind::Rifle);
         }
     }
-    // With two weapons, scrolling either way means the other one.
+    // With two weapons, scrolling either way means the other one, if owned.
     if scroll.is_some_and(|scroll| scroll.delta.y != 0.0)
         && let Ok(loadout) = loadout.single()
     {
@@ -112,6 +114,7 @@ fn write_input(
     input.fire = presses.trigger || presses.fire;
     input.reload = presses.reload;
     input.melee = presses.melee;
+    input.interact = presses.interact;
     input.select = presses.select;
     *presses = Presses { trigger: presses.trigger, ..default() };
     input.yaw = look.0.yaw;

@@ -3,9 +3,9 @@
 A first-person, round-based co-op zombie survival game for the browser, written
 in Rust. Bevy 0.20, avian3d 0.8, lightyear 0.31.
 
-**Status: milestone 3.** Up to four players share a two-room map and fight the
-zombies chasing them with a pistol, a rifle and melee. Zombies don't attack yet,
-and there are no rounds or points.
+**Status: milestone 4.** Up to four players fight rounds of ever more, tougher and
+faster zombies, and spend the points they earn on a rifle, ammo and the door to
+the second room. Zombies don't attack yet, so nobody can lose.
 
 ## Run it
 
@@ -28,8 +28,8 @@ cargo run -p client -- --server 127.0.0.1:5577 --room TEST
 ```
 
 Controls: click to capture the mouse, then WASD to move, Shift to sprint, Space to
-jump, left button to fire, R to reload, V for melee, 1 / 2 or the wheel to switch
-weapon, Esc to release the mouse.
+jump, left button to fire, R to reload, V for melee, F to buy, 1 / 2 or the wheel
+to switch weapon, Esc to release the mouse.
 
 ## Test it
 
@@ -43,8 +43,16 @@ Development options: `bot=1` walks in circles and `lag=MS` delays everything
 received. In the browser they go in the URL, with `auto=online` or `auto=solo` to
 skip the form; natively they are `--bot` and `--lag MS`.
 
-Up to 24 zombies are alive at once. To test with fewer (or none), start the
-server with `--zombies N`; in solo play use `zombies=N` or `--zombies N`.
+To test a later part of the game, start the server with any of:
+
+| Option | Effect |
+|---|---|
+| `--round N` | Start in round N |
+| `--points N` | Give every player N points when they join |
+| `--zombies N` | At most N zombies alive at once, up to the usual 24. With 0, rounds never end |
+
+In solo play they work the same natively, and in the browser as `round=N&points=N`.
+A match starts over once everyone has left.
 
 ## Layout
 
@@ -58,9 +66,23 @@ server with `--zombies N`; in solo play use `zombies=N` or `--zombies N`.
 ## How zombies work
 
 Only the server logic simulates zombies; clients receive and interpolate their
-positions. They walk on a navmesh built at startup from the same boxes as the map
-(`crates/shared/src/map.rs`), so changing the map needs no extra step. All ground
-is flat: zombies cannot climb onto crates.
+positions. They walk on a navmesh built from the same boxes as the map
+(`crates/shared/src/map.rs`), so changing the map needs no extra step. It is built
+at startup and again when the door opens; until then no zombies appear in the
+second room. All ground is flat: zombies cannot climb onto crates.
+
+## Tuning
+
+| File | Contents |
+|---|---|
+| `rounds.ron` | Breaks, and how many zombies each round has, their health and speed |
+| `economy.ron` | Points for hits and kills, and all prices |
+| `weapons.ron` | Damage, fire rate, ammo, reload times, melee |
+| `zombie.ron` | Zombie behaviour, spawn rate and the limit of 24 at once |
+| `player.ron` | Movement |
+
+They are in `assets/config` and compiled in, so changes need a rebuild. Wall
+weapons, the door and spawn points are placed in `crates/shared/src/map.rs`.
 
 ## How shooting works
 

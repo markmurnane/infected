@@ -1,3 +1,4 @@
+use crate::rounds::MatchState;
 use crate::weapons::{Loadout, WeaponKind};
 use crate::zombie::Zombie;
 use bevy::curve::{Curve, Ease, FunctionCurve, Interval};
@@ -8,7 +9,7 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// Identifies incompatible builds: bump it when the protocol changes.
-pub const PROTOCOL_ID: u64 = 3;
+pub const PROTOCOL_ID: u64 = 4;
 
 /// A player character. `slot` is 0..MAX_PLAYERS and picks the colour.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub struct Player {
 pub struct Tally {
     pub hits: u32,
     pub kills: u32,
+    /// Unspent points.
+    pub points: u32,
 }
 
 /// Where a player is looking. Physics bodies never rotate, so this is separate
@@ -71,6 +74,8 @@ pub struct PlayerInput {
     pub fire: bool,
     pub reload: bool,
     pub melee: bool,
+    /// Buy what is in reach.
+    pub interact: bool,
     pub select: Option<WeaponKind>,
     pub yaw: f32,
     pub pitch: f32,
@@ -92,6 +97,7 @@ impl Plugin for ProtocolPlugin {
         app.component::<Player>().replicate();
         app.component::<Zombie>().replicate();
         app.component::<Tally>().replicate();
+        app.component::<MatchState>().replicate();
         app.component::<Loadout>().replicate().predict();
         app.component::<PlayerLook>().replicate().add_linear_interpolation();
         // Position and LinearVelocity are registered by LightyearAvianPlugin.

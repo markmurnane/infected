@@ -55,7 +55,7 @@ impl Plugin for NetPlugin {
         app.add_plugins(ClientPlugins { tick_duration: tick_duration() });
         app.add_plugins(SharedPlugin);
         if solo {
-            app.add_plugins(::server::GameServerPlugin { max_zombies: self.dev.max_zombies });
+            app.add_plugins(::server::GameServerPlugin { options: self.dev.game });
             app.add_observer(smooth_solo_zombie);
         }
         if !app.is_plugin_added::<FrameInterpolationPlugin>() {
@@ -183,8 +183,24 @@ fn on_disconnected(
     }
 }
 
-fn give_up_connecting(time: Res<Time<Real>>, mut status: ResMut<ConnectionStatus>) {
-    if *status == ConnectionStatus::Connecting && time.elapsed() > CONNECT_TIMEOUT {
+fn give_up_connecting(
+    time: Res<Time<Real>>,
+    link: Option<Res<ClientLink>>,
+    mut waited: Local<Duration>,
+    mut status: ResMut<ConnectionStatus>,
+    mut commands: Commands,
+) {
+    if *status != ConnectionStatus::Connecting {
+        return;
+    }
+    // The first frames can take seconds while shaders compile. The server had
+    // no chance to be heard in that time, so it doesn't count.
+    *waited += time.delta().min(Duration::from_millis(100));
+    if *waited > CONNECT_TIMEOUT {
         *status = ConnectionStatus::Failed("Could not connect: the server did not answer".into());
+        // Otherwise a late answer would start a game behind the error message.
+        if let Some(link) = link {
+            commands.trigger(Disconnect { entity: link.0 });
+        }
     }
 }

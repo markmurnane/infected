@@ -1,27 +1,24 @@
 use bevy::log::LogPlugin;
+use server::MatchOptions;
 use server::dedicated::{ServerInfo, ServerOptions, build_app};
 
-const USAGE: &str = "usage: server [--port 5577] [--room CODE] [--zombies N]";
-
 fn main() {
-    let mut options = ServerOptions { port: shared::DEFAULT_PORT, room: None, max_zombies: None };
+    let mut options = ServerOptions { port: shared::DEFAULT_PORT, room: None, game: MatchOptions::default() };
+    let usage = format!("usage: server [--port 5577] [--room CODE] {}", MatchOptions::USAGE);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match (arg.as_str(), args.next()) {
             ("--port", Some(value)) => match value.parse() {
                 Ok(port) => options.port = port,
-                Err(_) => exit(&format!("invalid port: {value}\n{USAGE}")),
-            },
-            ("--zombies", Some(value)) => match value.parse() {
-                Ok(max) => options.max_zombies = Some(max),
-                Err(_) => exit(&format!("invalid number of zombies: {value}\n{USAGE}")),
+                Err(_) => exit(&format!("invalid port: {value}\n{usage}")),
             },
             ("--room", Some(value))
                 if value.chars().all(|c| c.is_ascii_alphanumeric()) && !value.is_empty() =>
             {
                 options.room = Some(value)
             }
-            _ => exit(USAGE),
+            (name, Some(value)) if options.game.set(name.trim_start_matches("--"), &value).is_some() => {}
+            _ => exit(&usage),
         }
     }
     let port = options.port;

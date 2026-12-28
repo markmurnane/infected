@@ -35,6 +35,12 @@ pub struct Ammo {
     pub reserve: u16,
 }
 
+impl Ammo {
+    fn full(gun: &GunConfig) -> Self {
+        Self { magazine: gun.magazine, reserve: gun.reserve }
+    }
+}
+
 /// What a player's hands are doing.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hands {
@@ -50,8 +56,8 @@ pub enum Hands {
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Loadout {
     pub active: WeaponKind,
-    pistol: Ammo,
-    rifle: Ammo,
+    pistol: Option<Ammo>,
+    rifle: Option<Ammo>,
     pub hands: Hands,
     /// Ticks until the hands are ready again.
     busy: u16,
@@ -70,11 +76,10 @@ pub enum AttackKind {
 
 impl Loadout {
     pub fn new(config: &WeaponsConfig) -> Self {
-        let full = |gun: &GunConfig| Ammo { magazine: gun.magazine, reserve: gun.reserve };
         Self {
             active: WeaponKind::Pistol,
-            pistol: full(&config.pistol),
-            rifle: full(&config.rifle),
+            pistol: Some(Ammo::full(&config.pistol)),
+            rifle: None,
             hands: Hands::Ready,
             busy: 0,
             trigger_spent: false,
@@ -83,17 +88,46 @@ impl Loadout {
         }
     }
 
-    pub fn ammo(&self) -> Ammo {
-        match self.active {
-            WeaponKind::Pistol => self.pistol,
-            WeaponKind::Rifle => self.rifle,
+    fn slot(&self, kind: WeaponKind) -> &Option<Ammo> {
+        match kind {
+            WeaponKind::Pistol => &self.pistol,
+            WeaponKind::Rifle => &self.rifle,
         }
     }
 
-    fn ammo_mut(&mut self) -> &mut Ammo {
-        match self.active {
+    fn slot_mut(&mut self, kind: WeaponKind) -> &mut Option<Ammo> {
+        match kind {
             WeaponKind::Pistol => &mut self.pistol,
             WeaponKind::Rifle => &mut self.rifle,
+        }
+    }
+
+    /// Ammo of the weapon in hand.
+    pub fn ammo(&self) -> Ammo {
+        self.slot(self.active).unwrap_or(Ammo { magazine: 0, reserve: 0 })
+    }
+
+    pub fn owns(&self, kind: WeaponKind) -> bool {
+        self.slot(kind).is_some()
+    }
+
+    /// Whether `refill` would do anything.
+    pub fn needs_ammo(&self, kind: WeaponKind, config: &WeaponsConfig) -> bool {
+        self.slot(kind).is_some_and(|ammo| ammo.reserve < config.gun(kind).reserve)
+    }
+
+    /// Adds a weapon with full ammo and takes it in hand.
+    pub fn give(&mut self, kind: WeaponKind, config: &WeaponsConfig) {
+        let gun = config.gun(kind);
+        *self.slot_mut(kind) = Some(Ammo::full(gun));
+        self.active = kind;
+        self.start(Hands::Drawing, gun.draw_time);
+    }
+
+    /// Tops up the reserve. The magazine still has to be reloaded.
+    pub fn refill(&mut self, kind: WeaponKind, config: &WeaponsConfig) {
+        if let Some(ammo) = self.slot_mut(kind) {
+            ammo.reserve = config.gun(kind).reserve;
         }
     }
 
@@ -106,9 +140,10 @@ impl Loadout {
     pub fn step(&mut self, input: &PlayerInput, config: &WeaponsConfig) -> Option<AttackKind> {
         self.busy = self.busy.saturating_sub(1);
         if self.busy == 0 {
-            if self.hands == Hands::Reloading {
-                let size = config.gun(self.active).magazine;
-                let ammo = self.ammo_mut();
+            let size = config.gun(self.active).magazine;
+            if self.hands == Hands::Reloading
+                && let Some(ammo) = self.slot_mut(self.active)
+            {
                 let moved = (size - ammo.magazine.min(size)).min(ammo.reserve);
                 ammo.magazine += moved;
                 ammo.reserve -= moved;
@@ -127,6 +162,7 @@ impl Loadout {
         }
         if let Some(wanted) = input.select
             && wanted != self.active
+            && self.owns(wanted)
             && (free || self.hands == Hands::Firing)
         {
             self.active = wanted;
@@ -144,8 +180,12 @@ impl Loadout {
             self.start(Hands::Reloading, gun.reload_time);
             return None;
         }
-        if input.fire && ammo.magazine > 0 && (gun.automatic || !self.trigger_spent) {
-            self.ammo_mut().magazine -= 1;
+        if input.fire
+            && ammo.magazine > 0
+            && (gun.automatic || !self.trigger_spent)
+            && let Some(ammo) = self.slot_mut(self.active)
+        {
+            ammo.magazine -= 1;
             self.trigger_spent = true;
             self.shots = self.shots.wrapping_add(1);
             self.start(Hands::Firing, gun.fire_interval);
@@ -322,6 +362,7 @@ mod tests {
     #[test]
     fn rifle_fires_at_its_rate_while_held() {
         let (mut loadout, config) = setup();
+        loadout.rifle = Some(Ammo::full(&config.rifle));
         let select = PlayerInput { select: Some(WeaponKind::Rifle), ..default() };
         assert_eq!(hold(&mut loadout, &config, &select, config.rifle.draw_time + 0.05), 0);
         assert_eq!(loadout.active, WeaponKind::Rifle);
@@ -330,8 +371,20 @@ mod tests {
     }
 
     #[test]
+    fn a_weapon_has_to_be_bought_before_it_can_be_drawn() {
+        let (mut loadout, config) = setup();
+        let select = PlayerInput { select: Some(WeaponKind::Rifle), ..default() };
+        hold(&mut loadout, &config, &select, 1.0);
+        assert_eq!(loadout.active, WeaponKind::Pistol);
+        loadout.give(WeaponKind::Rifle, &config);
+        assert_eq!((loadout.active, loadout.hands), (WeaponKind::Rifle, Hands::Drawing));
+        assert_eq!(loadout.ammo(), Ammo::full(&config.rifle));
+    }
+
+    #[test]
     fn switching_weapons_does_not_skip_the_wait() {
         let (mut loadout, config) = setup();
+        loadout.rifle = Some(Ammo::full(&config.rifle));
         let both = PlayerInput { select: Some(WeaponKind::Rifle), ..fire() };
         assert_eq!(hold(&mut loadout, &config, &both, config.rifle.draw_time - 0.05), 0);
     }
@@ -357,11 +410,11 @@ mod tests {
     #[test]
     fn an_empty_magazine_reloads_itself_until_nothing_is_left() {
         let (mut loadout, config) = setup();
-        loadout.pistol = Ammo { magazine: 1, reserve: 5 };
+        loadout.pistol = Some(Ammo { magazine: 1, reserve: 5 });
         loadout.step(&fire(), &config);
         hold(&mut loadout, &config, &PlayerInput::default(), config.pistol.reload_time + 0.3);
         assert_eq!(loadout.ammo(), Ammo { magazine: 5, reserve: 0 });
-        loadout.pistol = Ammo { magazine: 0, reserve: 0 };
+        loadout.pistol = Some(Ammo { magazine: 0, reserve: 0 });
         assert_eq!(hold(&mut loadout, &config, &fire(), 3.0), 0);
         assert_eq!(loadout.hands, Hands::Ready);
     }

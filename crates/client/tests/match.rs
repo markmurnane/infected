@@ -5,14 +5,16 @@ use ::client::DevOptions;
 use ::client::input::{LocalLook, MouseCaptured};
 use ::client::join::request_ticket;
 use ::client::net::{ConnectionStatus, GameMode, NetPlugin};
+use ::server::MatchOptions;
 use ::server::dedicated::{ServerInfo, ServerOptions, build_app};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use lightyear::prelude::*;
-use shared::config::ZombieConfig;
+use shared::config::WeaponsConfig;
 use shared::movement::EYE_OFFSET;
 use shared::protocol::{Player, PlayerLook, Tally};
-use shared::weapons::{Loadout, ray_hits_zombie};
+use shared::rounds::{MatchState, RoundsConfig};
+use shared::weapons::{Loadout, WeaponKind, ray_hits_zombie};
 use shared::zombie::Zombie;
 use std::time::{Duration, Instant};
 
@@ -26,6 +28,9 @@ fn headless_client(mode: GameMode, dev: DevOptions) -> App {
         NetPlugin { mode, dev },
     ));
     ready(&mut app);
+    if app.world().contains_resource::<RoundsConfig>() {
+        hurry(&mut app);
+    }
     app
 }
 
@@ -35,9 +40,25 @@ fn ready(app: &mut App) {
     app.cleanup();
 }
 
+/// At most this many zombies at once.
+fn zombie_limit(max: usize) -> MatchOptions {
+    MatchOptions { max_zombies: Some(max), ..default() }
+}
+
+/// Starts rounds soon, and with zombies fast enough to see them move.
+fn hurry(app: &mut App) {
+    let mut rounds = app.world_mut().resource_mut::<RoundsConfig>();
+    (rounds.first_break, rounds.break_between, rounds.speed) = (0.5, 0.5, 3.0);
+}
+
 fn start_server(max_zombies: usize) -> (App, String) {
-    let options = ServerOptions { port: 0, room: Some("TEST".into()), max_zombies: Some(max_zombies) };
+    start_server_with(zombie_limit(max_zombies))
+}
+
+fn start_server_with(game: MatchOptions) -> (App, String) {
+    let options = ServerOptions { port: 0, room: Some("TEST".into()), game };
     let mut app = build_app(options).unwrap();
+    hurry(&mut app);
     ready(&mut app);
     let address = format!("127.0.0.1:{}", app.world().resource::<ServerInfo>().port);
     (app, address)
@@ -128,7 +149,7 @@ fn wrong_room_code_is_refused() {
 #[test]
 fn solo_runs_the_server_logic_in_process() {
     let mut app =
-        headless_client(GameMode::Solo, DevOptions { bot: true, max_zombies: Some(0), ..default() });
+        headless_client(GameMode::Solo, DevOptions { bot: true, game: zombie_limit(0), ..default() });
     run_until(&mut [&mut app], "the solo player exists", |apps| {
         position::<With<Predicted>>(apps[0]).is_some()
     });
@@ -194,7 +215,7 @@ fn zombies_disappear_when_everyone_has_left() {
 
 #[test]
 fn solo_has_zombies_too() {
-    let mut app = headless_client(GameMode::Solo, DevOptions { max_zombies: Some(1), ..default() });
+    let mut app = headless_client(GameMode::Solo, DevOptions { game: zombie_limit(1), ..default() });
     run_until(&mut [&mut app], "a zombie spawned", |apps| !zombies(apps[0]).is_empty());
     let before = zombie_gap(&mut app);
     run_for(&mut [&mut app], Duration::from_secs(1));
@@ -227,7 +248,7 @@ fn frozen_frames(apps: &mut [&mut App]) -> f32 {
 
 #[test]
 fn zombies_move_smoothly_between_updates() {
-    let mut solo = headless_client(GameMode::Solo, DevOptions { max_zombies: Some(1), ..default() });
+    let mut solo = headless_client(GameMode::Solo, DevOptions { game: zombie_limit(1), ..default() });
     let frozen = frozen_frames(&mut [&mut solo]);
     assert!(frozen < 0.2, "solo: stood still in {frozen} of frames");
 
@@ -252,8 +273,24 @@ fn take_controls(app: &mut App) {
     );
 }
 
-fn select_rifle(app: &mut App) {
-    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit2);
+fn tap(app: &mut App, key: KeyCode) {
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.release(key);
+    keys.press(key);
+}
+
+/// Hands out a rifle on the server, as if it had been bought.
+fn give_rifle(server: &mut App, slot: u8) {
+    let config = server.world().resource::<WeaponsConfig>().clone();
+    let world = server.world_mut();
+    let mut players = world.query::<(&Player, &mut Loadout)>();
+    let (_, mut loadout) = players.iter_mut(world).find(|(player, _)| player.slot == slot).unwrap();
+    loadout.give(WeaponKind::Rifle, &config);
+}
+
+fn match_state(app: &mut App) -> MatchState {
+    let world = app.world_mut();
+    world.query::<&MatchState>().single(world).copied().unwrap_or_default()
 }
 
 fn set_trigger(app: &mut App, down: bool) {
@@ -325,7 +362,7 @@ fn put<F: bevy::ecs::query::QueryFilter>(server: &mut App, x: f32, z: f32) {
 #[test]
 fn laggy_players_hit_what_they_see() {
     let (mut server, address) = start_server(1);
-    server.world_mut().resource_mut::<ZombieConfig>().health = 1_000_000;
+    server.world_mut().resource_mut::<RoundsConfig>().health = 1_000_000;
     let mut bait = online(&address, DevOptions::default());
     run_until(&mut [&mut server, &mut bait], "the bait joined", |apps| player_count(apps[1]) == 1);
     put::<With<Player>>(&mut server, -1.5, -6.5);
@@ -336,11 +373,8 @@ fn laggy_players_hit_what_they_see() {
         position::<With<Predicted>>(apps[2]).is_some() && !zombies(apps[2]).is_empty()
     });
     let me = my_slot(apps[2]);
-    let world = apps[0].world_mut();
-    let mut players = world.query::<(&Player, &mut avian3d::prelude::Position)>();
-    let (_, mut at) = players.iter_mut(world).find(|(player, _)| player.slot == me).unwrap();
-    (at.0.x, at.0.z) = (-6.0, 7.0);
-    select_rifle(apps[2]);
+    put_player(apps[0], me, -6.0, 7.0);
+    give_rifle(apps[0], me);
     // The shooter's view glides to where the server just put them; wait for it.
     run_for(apps, Duration::from_millis(3000));
     // From here it walks along the far wall towards the bait.
@@ -371,10 +405,10 @@ fn laggy_players_hit_what_they_see() {
 
 #[test]
 fn solo_players_can_kill_zombies() {
-    let mut app = headless_client(GameMode::Solo, DevOptions { max_zombies: Some(1), ..default() });
+    let mut app = headless_client(GameMode::Solo, DevOptions { game: zombie_limit(1), ..default() });
     take_controls(&mut app);
     run_until(&mut [&mut app], "a zombie spawned", |apps| !zombies(apps[0]).is_empty());
-    select_rifle(&mut app);
+    give_rifle(&mut app, 0);
     set_trigger(&mut app, true);
     run_until(&mut [&mut app], "a zombie was killed", |apps| {
         aim_at_zombie(apps[0]);
@@ -383,4 +417,115 @@ fn solo_players_can_kill_zombies() {
     // The next one takes its place.
     set_trigger(&mut app, false);
     run_until(&mut [&mut app], "another one spawned", |apps| !zombies(apps[0]).is_empty());
+}
+
+/// Places a player on the server. Clients follow.
+fn put_player(server: &mut App, slot: u8, x: f32, z: f32) {
+    let world = server.world_mut();
+    let mut players = world.query::<(&Player, &mut avian3d::prelude::Position)>();
+    let (_, mut at) = players.iter_mut(world).find(|(player, _)| player.slot == slot).unwrap();
+    (at.0.x, at.0.z) = (x, z);
+}
+
+#[test]
+fn buying_the_door_opens_it_for_everyone() {
+    let game = MatchOptions { start_points: Some(1800), ..zombie_limit(0) };
+    let (mut server, address) = start_server_with(game);
+    let mut buyer = online(&address, DevOptions { lag_ms: 50, ..default() });
+    let mut other = online(&address, DevOptions::default());
+    take_controls(&mut buyer);
+    let apps = &mut [&mut server, &mut buyer, &mut other];
+    run_until(apps, "everyone sees both players", |apps| apps.iter_mut().all(|app| player_count(app) == 2));
+    let me = my_slot(apps[1]);
+    let east = PlayerLook::sanitized(-core::f32::consts::FRAC_PI_2, 0.0);
+    apps[1].world_mut().resource_mut::<LocalLook>().0 = east;
+    put_player(apps[0], me, -1.5, 0.0);
+
+    // Closed, the door stops the buyer, on the server and in the prediction.
+    let walk = |app: &mut App, on: bool| {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        if on { keys.press(KeyCode::KeyW) } else { keys.release(KeyCode::KeyW) }
+    };
+    walk(apps[1], true);
+    run_for(apps, Duration::from_secs(1));
+    for app in &mut apps[..2] {
+        assert!(
+            of_slot::<avian3d::prelude::Position>(app, me).0.x < -0.3,
+            "they walked through a closed door"
+        );
+    }
+    walk(apps[1], false);
+
+    tap(apps[1], KeyCode::KeyF);
+    run_until(apps, "everyone sees the open door", |apps| {
+        apps.iter_mut().all(|app| match_state(app).door_open)
+    });
+    run_until(apps, "everyone sees the bill", |apps| {
+        apps.iter_mut().all(|app| of_slot::<Tally>(app, me).points == 1050)
+    });
+    walk(apps[1], true);
+    run_until(apps, "the buyer reaches the rifle", |apps| {
+        of_slot::<avian3d::prelude::Position>(apps[1], me).0.x > 6.0
+    });
+    walk(apps[1], false);
+    tap(apps[1], KeyCode::KeyF);
+    run_until(apps, "everyone sees the rifle", |apps| {
+        apps.iter_mut().all(|app| of_slot::<Loadout>(app, me).active == WeaponKind::Rifle)
+    });
+    run_for(apps, Duration::from_millis(300));
+    assert_eq!(of_slot::<Tally>(apps[0], me).points, 50);
+}
+
+#[test]
+fn killing_a_round_pays_and_starts_the_next() {
+    let mut app = headless_client(GameMode::Solo, DevOptions { game: zombie_limit(3), ..default() });
+    {
+        let mut rounds = app.world_mut().resource_mut::<RoundsConfig>();
+        (rounds.zombies, rounds.zombies_per_round) = (2, 1);
+    }
+    take_controls(&mut app);
+    let apps = &mut [&mut app];
+    run_until(apps, "round 1 began", |apps| match_state(apps[0]).round == 1);
+    assert_eq!(match_state(apps[0]).zombies_left, 2);
+    give_rifle(apps[0], 0);
+    set_trigger(apps[0], true);
+    run_until(apps, "round 2 began", |apps| {
+        aim_at_zombie(apps[0]);
+        match_state(apps[0]).round == 2
+    });
+    set_trigger(apps[0], false);
+    // Two zombies, two hits and a kill each, on top of the starting points.
+    let tally = of_slot::<Tally>(apps[0], 0);
+    assert_eq!((tally.kills, tally.hits, tally.points), (2, 6, 500 + 2 * (10 + 10 + 60)));
+    assert_eq!(match_state(apps[0]).zombies_left, 3);
+}
+
+#[test]
+fn an_empty_match_starts_over() {
+    let (mut server, address) = start_server_with(MatchOptions { start_round: Some(4), ..zombie_limit(1) });
+    let mut client = online(&address, DevOptions::default());
+    run_until(&mut [&mut server, &mut client], "round 4 began", |apps| {
+        apps.iter_mut().all(|app| match_state(app).round == 4) && !zombies(apps[0]).is_empty()
+    });
+    let world = server.world_mut();
+    world.query::<&mut MatchState>().single_mut(world).unwrap().door_open = true;
+    let link = client.world().resource::<::client::net::ClientLink>().0;
+    client.world_mut().trigger(lightyear::prelude::client::Disconnect { entity: link });
+    run_until(&mut [&mut server, &mut client], "the match is reset", |apps| {
+        match_state(apps[0]) == MatchState { round: 3, ..default() } && zombies(apps[0]).is_empty()
+    });
+}
+
+#[test]
+fn a_silent_server_is_reported_once() {
+    let (server, address) = start_server(0);
+    let mut client = online(&address, DevOptions::default());
+    drop(server);
+    run_until(&mut [&mut client], "the client gives up", |apps| {
+        matches!(apps[0].world().resource(), ConnectionStatus::Failed(_))
+    });
+    let reported = client.world().resource::<ConnectionStatus>().clone();
+    run_for(&mut [&mut client], Duration::from_secs(1));
+    assert_eq!(*client.world().resource::<ConnectionStatus>(), reported);
+    assert_eq!(player_count(&mut client), 0);
 }

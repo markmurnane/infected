@@ -21,8 +21,8 @@ pub struct DevOptions {
     pub bot: bool,
     /// Extra one-way delay added to everything received, in milliseconds.
     pub lag_ms: u64,
-    /// Lowers the number of zombies alive at once in solo play.
-    pub max_zombies: Option<usize>,
+    /// Only used in solo play. Online, these are options of the server.
+    pub game: server::MatchOptions,
 }
 
 pub fn run(mode: GameMode, dev: DevOptions) {

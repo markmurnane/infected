@@ -1,0 +1,17 @@
+// How rounds get harder. Times in seconds, speeds in metres per second.
+(
+    first_break: 5.0,
+    break_between: 8.0,
+    // Zombies in round 1, and how many more each round after it.
+    zombies: 6,
+    zombies_per_round: 3,
+    // Each player after the first adds this fraction.
+    zombies_per_extra_player: 0.5,
+    health: 100,
+    // Added each round up to round 10, multiplied each round after it.
+    health_per_round: 30,
+    health_growth: 1.1,
+    speed: 2.0,
+    speed_per_round: 0.35,
+    max_speed: 5.5,
+)

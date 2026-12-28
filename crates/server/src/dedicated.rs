@@ -1,7 +1,7 @@
 //! Headless dedicated server: one process hosts one match with one room code.
 
-use crate::GameServerPlugin;
 use crate::join_http::{JoinDesk, serve_joins};
+use crate::{GameServerPlugin, MatchOptions};
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::diagnostic::DiagnosticsPlugin;
 use bevy::prelude::*;
@@ -22,8 +22,7 @@ pub struct ServerOptions {
     pub port: u16,
     /// Generated when absent.
     pub room: Option<String>,
-    /// Lowers the number of zombies alive at once, for testing.
-    pub max_zombies: Option<usize>,
+    pub game: MatchOptions,
 }
 
 #[derive(Resource)]
@@ -62,7 +61,7 @@ pub fn build_app(options: ServerOptions) -> std::io::Result<App> {
         DiagnosticsPlugin,
         ServerPlugins { tick_duration: tick_duration() },
         SharedPlugin,
-        GameServerPlugin { max_zombies: options.max_zombies },
+        GameServerPlugin { options: options.game },
     ));
     app.insert_resource(PlayerCount(players));
     app.insert_resource(ServerInfo { port, room });

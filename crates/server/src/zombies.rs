@@ -1,8 +1,10 @@
 //! Zombie spawning and chasing. They walk on the navmesh rather than using
 //! physics, which keeps a full crowd cheap in the browser.
 
+use crate::MatchOptions;
 use crate::combat::{Health, Trail};
 use crate::nav::NavMap;
+use crate::rounds::{RoundClock, nav_for};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use core::f32::consts::{PI, TAU};
@@ -11,32 +13,26 @@ use rand::rngs::SmallRng;
 use rand::seq::IteratorRandom;
 use rand::{Rng, RngExt};
 use shared::config::ZombieConfig;
-use shared::map::{self, ZOMBIE_SPAWNS};
+use shared::map::ZOMBIE_SPAWNS;
 use shared::protocol::Player;
+use shared::rounds::{MatchState, RoundsConfig};
 use shared::zombie::{ZOMBIE_HEIGHT, ZOMBIE_RADIUS, Zombie};
 
 /// Everything that moves zombies.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ZombieSystems;
 
-pub struct ZombiePlugin {
-    pub max_zombies: Option<usize>,
-}
+pub struct ZombiePlugin;
 
 impl Plugin for ZombiePlugin {
     fn build(&self, app: &mut App) {
         let config = ZombieConfig::embedded();
-        app.insert_resource(Spawner {
-            limit: self.max_zombies.unwrap_or(config.max_active).min(config.max_active),
-            wait: config.spawn_interval,
-            rng: rand::make_rng(),
-        });
+        let options = app.world().resource::<MatchOptions>();
+        let limit = options.max_zombies.unwrap_or(config.max_active).min(config.max_active);
+        app.insert_resource(Spawner { limit, wait: 0.0, rng: rand::make_rng() });
         app.insert_resource(config);
-        app.insert_resource(NavMap::build(&map::boxes()));
-        app.add_systems(
-            FixedUpdate,
-            (clear_empty_match, spawn_zombies, choose_routes, walk).chain().in_set(ZombieSystems),
-        );
+        app.insert_resource(nav_for(false));
+        app.add_systems(FixedUpdate, (spawn_zombies, choose_routes, walk).chain().in_set(ZombieSystems));
     }
 }
 
@@ -86,57 +82,60 @@ fn on_ground(at: Vec2) -> Vec3 {
     Vec3::new(at.x, ZOMBIE_HEIGHT / 2.0, at.y)
 }
 
-fn clear_empty_match(
-    players: Query<(), With<Player>>,
-    zombies: Query<Entity, With<Zombie>>,
-    mut commands: Commands,
-) {
-    if players.is_empty() {
-        zombies.iter().for_each(|zombie| commands.entity(zombie).despawn());
-    }
-}
-
 fn spawn_zombies(
     time: Res<Time>,
     config: Res<ZombieConfig>,
+    rounds: Res<RoundsConfig>,
+    state: Single<&MatchState>,
+    nav: Res<NavMap>,
+    mut clock: ResMut<RoundClock>,
     mut spawner: ResMut<Spawner>,
     players: Query<&Position, With<Player>>,
     zombies: Query<&Position, With<Zombie>>,
     mut commands: Commands,
 ) {
-    if players.is_empty() || zombies.iter().len() >= spawner.limit {
-        spawner.wait = config.spawn_interval;
-        return;
-    }
     spawner.wait -= time.delta_secs();
-    if spawner.wait > 0.0 {
+    if spawner.wait > 0.0 || clock.to_spawn == 0 || zombies.iter().len() >= spawner.limit {
         return;
     }
     let players: Vec<Vec2> = players.iter().map(|p| p.xz()).collect();
     let zombies: Vec<Vec2> = zombies.iter().map(|p| p.xz()).collect();
     // With every point taken, this tries again next tick.
-    let Some(at) = choose_spawn(&players, &zombies, config.min_spawn_distance, &mut spawner.rng) else {
+    let Some(at) = choose_spawn(&players, &zombies, &nav, config.min_spawn_distance, &mut spawner.rng) else {
         return;
     };
     spawner.wait = config.spawn_interval;
+    clock.to_spawn -= 1;
     let variation = spawner.rng.random_range(-config.speed_variation..=config.speed_variation);
     commands.spawn((
-        zombie(at, config.speed * (1.0 + variation)),
-        Health(config.health),
+        zombie(at, rounds.zombie_speed(state.round) * (1.0 + variation)),
+        Health(rounds.zombie_health(state.round)),
         Trail::default(),
         Replicate::to_clients(NetworkTarget::All),
         InterpolationTarget::to_clients(NetworkTarget::All),
     ));
 }
 
-/// A random spawn point away from all players and not occupied by a zombie.
-fn choose_spawn(players: &[Vec2], zombies: &[Vec2], min_distance: f32, rng: &mut impl Rng) -> Option<Vec2> {
-    ZOMBIE_SPAWNS
+/// A random free spawn point from which some player can be reached, so nothing
+/// appears behind a closed door. Points near players are only used if there
+/// are no others: otherwise players could stop a round by spreading out.
+fn choose_spawn(
+    players: &[Vec2],
+    zombies: &[Vec2],
+    nav: &NavMap,
+    min_distance: f32,
+    rng: &mut impl Rng,
+) -> Option<Vec2> {
+    let players: Vec<Vec2> = players.iter().filter_map(|at| nav.closest(*at)).collect();
+    let gap = |at: &Vec2| players.iter().map(|p| p.distance(*at)).fold(f32::INFINITY, f32::min);
+    let usable: Vec<Vec2> = ZOMBIE_SPAWNS
         .iter()
         .map(|spawn| spawn.xz())
-        .filter(|at| players.iter().all(|p| p.distance(*at) >= min_distance))
         .filter(|at| zombies.iter().all(|z| z.distance(*at) >= ZOMBIE_RADIUS * 2.0))
-        .choose(rng)
+        .filter(|at| players.iter().any(|p| nav.route(*at, *p).is_some()))
+        .collect();
+    let far = usable.iter().copied().filter(|at| gap(at) >= min_distance).choose(rng);
+    far.or_else(|| usable.iter().copied().max_by(|a, b| gap(a).total_cmp(&gap(b))))
 }
 
 /// Sends each zombie after the player it can reach soonest.
@@ -305,7 +304,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(Time::<()>::default());
         world.insert_resource(ZombieConfig::embedded());
-        world.insert_resource(NavMap::build(&map::boxes()));
+        world.insert_resource(nav_for(true));
         let players = players
             .iter()
             .map(|at| world.spawn((Player { slot: 0 }, Position(on_ground(*at)))).id())
@@ -400,15 +399,29 @@ mod tests {
 
     #[test]
     fn spawns_avoid_players_and_occupied_points() {
-        let mut rng = SmallRng::seed_from_u64(1);
+        let (mut rng, nav) = (SmallRng::seed_from_u64(1), nav_for(true));
         let player = Vec2::new(-14.0, 6.0);
         for _ in 0..100 {
-            let at = choose_spawn(&[player], &[], 6.0, &mut rng).unwrap();
+            let at = choose_spawn(&[player], &[], &nav, 6.0, &mut rng).unwrap();
             assert!(at.distance(player) >= 6.0);
         }
-        let occupied: Vec<Vec2> = ZOMBIE_SPAWNS.iter().map(|s| s.xz()).collect();
-        assert_eq!(choose_spawn(&[], &occupied, 6.0, &mut rng), None);
-        assert_eq!(choose_spawn(&[], &occupied[1..], 6.0, &mut rng), Some(occupied[0]));
+        let all: Vec<Vec2> = ZOMBIE_SPAWNS.iter().map(|s| s.xz()).collect();
+        assert_eq!(choose_spawn(&[player], &all, &nav, 6.0, &mut rng), None);
+        assert_eq!(choose_spawn(&[player], &all[1..], &nav, 6.0, &mut rng), Some(all[0]));
+        // Players near every point cannot stop zombies from coming.
+        let far = choose_spawn(&all, &[], &nav, 6.0, &mut rng);
+        assert!(far.is_some());
+    }
+
+    #[test]
+    fn nothing_spawns_behind_the_closed_door() {
+        let mut rng = SmallRng::seed_from_u64(1);
+        let player = Vec2::new(-8.0, 0.0);
+        let mut seen_east = |nav: &NavMap| {
+            (0..200).any(|_| choose_spawn(&[player], &[], nav, 6.0, &mut rng).unwrap().x > 0.0)
+        };
+        assert!(!seen_east(&nav_for(false)));
+        assert!(seen_east(&nav_for(true)));
     }
 
     #[test]

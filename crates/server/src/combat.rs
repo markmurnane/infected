@@ -7,6 +7,7 @@ use lightyear::prelude::*;
 use shared::TICK_RATE;
 use shared::config::WeaponsConfig;
 use shared::protocol::Tally;
+use shared::shop::EconomyConfig;
 use shared::weapons::{Attack, AttackKind, melee_target, trace_shot, use_weapons};
 use shared::zombie::Zombie;
 use std::collections::VecDeque;
@@ -71,6 +72,7 @@ fn record_trails(timeline: Res<LocalTimeline>, mut zombies: Query<(&Position, &m
 fn resolve_attacks(
     timeline: Res<LocalTimeline>,
     config: Res<WeaponsConfig>,
+    economy: Res<EconomyConfig>,
     space: SpatialQuery,
     mut attacks: MessageReader<Attack>,
     mut players: Query<(&ControlledBy, &mut Tally)>,
@@ -107,7 +109,9 @@ fn resolve_attacks(
             && let Ok((.., mut health)) = zombies.get_mut(target)
         {
             tally.hits += 1;
-            if health.damage(damage) {
+            let killed = health.damage(damage);
+            tally.points = tally.points.saturating_add(economy.reward(attack.kind, killed));
+            if killed {
                 tally.kills += 1;
                 commands.entity(target).despawn();
             }
@@ -134,7 +138,7 @@ mod tests {
     #[test]
     fn weapons_need_the_intended_number_of_hits() {
         let config = WeaponsConfig::embedded();
-        let full = shared::config::ZombieConfig::embedded().health;
+        let full = shared::rounds::RoundsConfig::embedded().zombie_health(1);
         let hits = |damage| {
             let mut health = Health(full);
             (1..).find(|_| health.damage(damage)).unwrap()
@@ -165,7 +169,8 @@ mod tests {
         const NOW: i32 = 40;
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, TransformPlugin, PhysicsPlugins::default()));
-        app.insert_resource(WeaponsConfig::embedded()).add_message::<Attack>();
+        app.insert_resource(WeaponsConfig::embedded()).insert_resource(EconomyConfig::embedded());
+        app.add_message::<Attack>();
         app.finish();
         let world = app.world_mut();
         let mut timeline = LocalTimeline::default();
@@ -187,7 +192,9 @@ mod tests {
             look: PlayerLook::default(),
         });
         world.run_system_cached(resolve_attacks).unwrap();
-        world.get::<Tally>(player).unwrap().hits
+        let tally = world.get::<Tally>(player).unwrap();
+        assert_eq!(tally.points, tally.hits * 10);
+        tally.hits
     }
 
     #[test]

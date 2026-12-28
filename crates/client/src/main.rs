@@ -14,7 +14,7 @@ fn main() {
     use client::DevOptions;
     use client::net::GameMode;
 
-    const USAGE: &str = "usage: infected --solo | --server 127.0.0.1:5577 --room CODE  [--bot] [--lag MS] [--zombies N, solo only]";
+    const USAGE: &str = "usage: infected --solo [--zombies N] [--round N] [--points N]\n       infected --server 127.0.0.1:5577 --room CODE [--lag MS]\n       [--bot] works with both";
     let (mut solo, mut server, mut room) = (false, None, None);
     let mut dev = DevOptions::default();
     let mut args = std::env::args().skip(1);
@@ -32,11 +32,12 @@ fn main() {
                 Some(ms) => dev.lag_ms = ms,
                 None => fail(USAGE),
             },
-            "--zombies" => match args.next().and_then(|n| n.parse().ok()) {
-                Some(max) => dev.max_zombies = Some(max),
-                None => fail(USAGE),
-            },
-            _ => fail(USAGE),
+            name => {
+                let value = args.next().unwrap_or_default();
+                if dev.game.set(name.trim_start_matches("--"), &value).is_none() {
+                    fail(USAGE);
+                }
+            }
         }
     }
     let mode = match (solo, server, room) {

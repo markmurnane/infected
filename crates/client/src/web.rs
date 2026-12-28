@@ -7,6 +7,7 @@ use lightyear::prelude::Predicted;
 use serde_json::json;
 use shared::join::JoinTicket;
 use shared::protocol::{Player, Tally};
+use shared::rounds::MatchState;
 use shared::weapons::Loadout;
 use shared::zombie::Zombie;
 use wasm_bindgen::prelude::*;
@@ -22,9 +23,13 @@ extern "C" {
 }
 
 #[wasm_bindgen]
-pub fn start_solo(bot: bool, max_zombies: Option<u32>) {
-    let max_zombies = max_zombies.map(|n| n as usize);
-    crate::run(GameMode::Solo, DevOptions { bot, max_zombies, ..default() });
+pub fn start_solo(bot: bool, query: &str) {
+    let mut dev = DevOptions { bot, ..default() };
+    // The page has other options too, so unknown names are fine.
+    for (name, value) in query.split('&').filter_map(|pair| pair.split_once('=')) {
+        dev.game.set(name, value);
+    }
+    crate::run(GameMode::Solo, dev);
 }
 
 #[wasm_bindgen]
@@ -49,6 +54,8 @@ pub fn publish_stats(
     players: &Query<(&Player, &Transform, Has<Predicted>)>,
     zombies: &Query<&Transform, With<Zombie>>,
     me: Option<(&Loadout, &Tally)>,
+    state: Option<&MatchState>,
+    prompt: &str,
 ) {
     let players: Vec<_> = players
         .iter()
@@ -61,8 +68,10 @@ pub fn publish_stats(
             "weapon": format!("{:?}", loadout.active), "hands": format!("{:?}", loadout.hands),
             "magazine": loadout.ammo().magazine, "reserve": loadout.ammo().reserve,
             "shots": loadout.shots, "swings": loadout.swings, "hits": tally.hits, "kills": tally.kills,
+            "points": tally.points,
         })
     });
-    let stats_json = json!({ "fps": fps, "rtt": rtt, "players": players, "zombies": zombies, "me": me });
+    let stats_json = json!({ "fps": fps, "rtt": rtt, "players": players, "zombies": zombies, "me": me,
+        "prompt": prompt, "round": state.map(|s| s.round), "left": state.map(|s| s.zombies_left), "door": state.map(|s| s.door_open) });
     stats(&stats_json.to_string());
 }

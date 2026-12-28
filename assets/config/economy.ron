@@ -1,0 +1,11 @@
+// What players earn and what things cost, in points.
+(
+    start_points: 500,
+    hit: 10,
+    // Paid instead of `hit` for the blow that kills.
+    kill: 60,
+    melee_kill: 110,
+    door: 750,
+    pistol: (price: 200, ammo: 150),
+    rifle: (price: 1000, ammo: 500),
+)

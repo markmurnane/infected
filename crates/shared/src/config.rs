@@ -27,8 +27,6 @@ impl PlayerConfig {
 #[derive(Resource, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ZombieConfig {
-    pub health: u32,
-    pub speed: f32,
     pub speed_variation: f32,
     pub turn_speed: f32,
     pub stop_distance: f32,
@@ -106,12 +104,9 @@ mod tests {
     #[test]
     fn embedded_zombie_config_is_valid() {
         let c = ZombieConfig::embedded();
-        assert!(c.speed > 0.0 && (0.0..1.0).contains(&c.speed_variation));
-        // Players must be able to outrun the fastest zombie.
-        assert!(c.speed * (1.0 + c.speed_variation) < PlayerConfig::embedded().sprint_speed);
+        assert!((0.0..1.0).contains(&c.speed_variation));
         assert!(c.stop_distance > PLAYER_RADIUS + ZOMBIE_RADIUS);
         assert_eq!(c.max_active, 24);
-        assert!(c.health > 0);
     }
 
     #[test]

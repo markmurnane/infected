@@ -5,9 +5,10 @@ use avian3d::prelude::*;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 use lightyear::prelude::*;
-use shared::map::{MapBox, Surface, ZOMBIE_SPAWNS};
+use shared::map::{MapBox, STATIONS, StationKind, Surface, ZOMBIE_SPAWNS};
 use shared::movement::{EYE_OFFSET, PLAYER_HEIGHT, PLAYER_RADIUS};
 use shared::protocol::{Player, PlayerLook};
+use shared::weapons::WeaponKind;
 use shared::zombie::{ZOMBIE_HEIGHT, ZOMBIE_RADIUS, Zombie};
 
 pub struct RenderPlugin;
@@ -16,7 +17,7 @@ impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ClearColor(Color::srgb(0.05, 0.06, 0.09)));
         app.insert_resource(GlobalAmbientLight { brightness: 250.0, ..default() });
-        app.add_systems(Startup, (setup, mark_zombie_spawns));
+        app.add_systems(Startup, (setup, mark_zombie_spawns, hang_wall_weapons));
         app.init_resource::<ZombieArt>();
         app.add_systems(Update, (add_map_meshes, add_remote_bodies, turn_remote_bodies, add_zombie_bodies));
         app.add_systems(
@@ -69,6 +70,7 @@ fn add_map_meshes(
             Surface::Floor => Color::srgb(0.30, 0.32, 0.35),
             Surface::Wall => Color::srgb(0.45, 0.47, 0.52),
             Surface::DoorFrame => Color::srgb(0.75, 0.55, 0.15),
+            Surface::Door => Color::srgb(0.50, 0.20, 0.12),
             Surface::Crate => Color::srgb(0.55, 0.42, 0.28),
         };
         commands.entity(entity).insert((
@@ -170,6 +172,46 @@ pub fn spawn_zombie_body(root: &mut ChildSpawnerCommands, art: &ZombieArt) {
             MeshMaterial3d(art.arm_skin.clone()),
             Transform::from_xyz(x, 0.4, -0.5),
         ));
+    }
+}
+
+/// A pale board with the outline of the weapon that is sold there.
+fn hang_wall_weapons(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let cube = meshes.add(Cuboid::from_length(1.0));
+    let board = materials.add(Color::srgb(0.80, 0.78, 0.68));
+    let outline = materials.add(Color::srgb(0.10, 0.11, 0.13));
+    for station in STATIONS {
+        let StationKind::WallWeapon(kind) = station.kind else { continue };
+        // Size and centre of each part, to the right and up on the board.
+        let parts: &[(Vec2, Vec2)] = match kind {
+            WeaponKind::Pistol => {
+                &[(Vec2::new(0.45, 0.12), Vec2::ZERO), (Vec2::new(0.12, 0.25), Vec2::new(-0.15, -0.15))]
+            }
+            WeaponKind::Rifle => &[
+                (Vec2::new(1.0, 0.12), Vec2::ZERO),
+                (Vec2::new(0.10, 0.28), Vec2::new(0.05, -0.18)),
+                (Vec2::new(0.30, 0.20), Vec2::new(-0.40, -0.05)),
+            ],
+        };
+        let hung = Transform::from_translation(station.at).looking_to(-station.front, Vec3::Y);
+        commands.spawn((hung, Visibility::default())).with_children(|wall| {
+            wall.spawn((
+                Mesh3d(cube.clone()),
+                MeshMaterial3d(board.clone()),
+                Transform::from_scale(Vec3::new(1.5, 0.8, 0.06)),
+            ));
+            for (size, at) in parts {
+                wall.spawn((
+                    Mesh3d(cube.clone()),
+                    MeshMaterial3d(outline.clone()),
+                    Transform::from_translation(at.extend(0.04)).with_scale(size.extend(0.04)),
+                ));
+            }
+        });
     }
 }
 

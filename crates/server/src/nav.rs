@@ -66,8 +66,9 @@ impl NavMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rounds::nav_for;
     use shared::MAX_PLAYERS;
-    use shared::map::{ZOMBIE_SPAWNS, boxes, spawn_point};
+    use shared::map::{STATIONS, StationKind, ZOMBIE_SPAWNS, boxes, spawn_point};
 
     #[test]
     fn every_zombie_spawn_reaches_every_player_spawn() {
@@ -99,6 +100,22 @@ mod tests {
             at = corner;
         }
         assert!(crossed);
+    }
+
+    #[test]
+    fn the_closed_door_only_blocks_the_doorway() {
+        let nav = nav_for(false);
+        let start = spawn_point(0).xz();
+        assert!(!nav.contains(Vec2::ZERO));
+        assert!(nav.route(Vec2::new(4.0, 6.0), start).is_none());
+        // Players can stand in front of everything they may buy.
+        for station in STATIONS {
+            let front = if station.kind == StationKind::Door { Vec3::NEG_X } else { station.front };
+            let at = (station.at + front * 1.2).xz();
+            let behind_door = station.at.x > 0.5;
+            assert_eq!(nav.route(start, at).is_none(), behind_door, "{station:?}");
+            assert!(nav_for(true).route(start, at).is_some(), "{station:?}");
+        }
     }
 
     #[test]
