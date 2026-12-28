@@ -45,7 +45,7 @@ pub fn wish_direction(input: &PlayerInput) -> Vec3 {
 }
 
 /// New velocity after one tick, before collisions. `input` must be what is
-/// left of it after [`Life::filter`]. `aim` goes from 0 to 1.
+/// left of it after [`Life::filter`] and `Loadout::free_to_sprint`. `aim` goes from 0 to 1.
 pub fn next_velocity(
     velocity: Vec3,
     input: &PlayerInput,
@@ -57,12 +57,20 @@ pub fn next_velocity(
 ) -> Vec3 {
     let speed = match life {
         Life::Downed => config.crawl_speed,
-        _ if input.sprinting() => config.sprint_speed,
+        _ if input.wants_to_sprint() => config.sprint_speed,
         _ => config.walk_speed.lerp(config.aim_speed, aim),
     };
-    let acceleration = if grounded { config.ground_acceleration } else { config.air_acceleration };
-    let horizontal =
-        Vec3::new(velocity.x, 0.0, velocity.z).move_towards(wish_direction(input) * speed, acceleration * dt);
+    let wish = wish_direction(input);
+    let horizontal = velocity.with_y(0.0);
+    let (target, acceleration) = if grounded {
+        (wish * speed, config.ground_acceleration)
+    } else if wish == Vec3::ZERO {
+        (Vec3::ZERO, config.air_drag)
+    } else {
+        // Jumps can be steered, but whatever speed they began with is kept.
+        (wish * speed.max(horizontal.length()), config.air_acceleration)
+    };
+    let horizontal = horizontal.move_towards(target, acceleration * dt);
     let vertical = match (grounded, input.jump) {
         (true, true) => config.jump_speed,
         (true, false) => 0.0,
@@ -110,14 +118,18 @@ pub fn move_players(
     let mut moves: Vec<Move> = params
         .p0()
         .iter()
-        .map(|(player, position, velocity, input, life, loadout, collider)| Move {
-            player,
-            position: position.0,
-            velocity: velocity.0,
-            input: life.filter(&input.0),
-            life: *life,
-            aim: loadout.aim(&weapons),
-            collider: collider.clone(),
+        .map(|(player, position, velocity, input, life, loadout, collider)| {
+            let mut input = life.filter(&input.0);
+            input.sprint &= loadout.free_to_sprint(&input);
+            Move {
+                player,
+                position: position.0,
+                velocity: velocity.0,
+                input,
+                life: *life,
+                aim: loadout.aim(&weapons),
+                collider: collider.clone(),
+            }
         })
         .collect();
 
@@ -218,6 +230,31 @@ mod tests {
         let jump = PlayerInput { jump: true, ..default() };
         assert_eq!(next_velocity(Vec3::ZERO, &jump, Life::Up, 0.0, true, &c, DT).y, c.jump_speed);
         assert!(next_velocity(Vec3::ZERO, &jump, Life::Up, 0.0, false, &c, DT).y < 0.0);
+    }
+
+    #[test]
+    fn jumps_keep_their_momentum() {
+        let c = PlayerConfig::embedded();
+        let start = Vec3::NEG_Z * c.sprint_speed;
+        let fly = |input: &PlayerInput, seconds: f32| {
+            (0..(seconds / DT) as u32)
+                .fold(start, |v, _| next_velocity(v, input, Life::Up, 0.0, false, &c, DT))
+                .with_y(0.0)
+        };
+        // As long as a jump on level ground takes.
+        let jump = 2.0 * c.jump_speed / c.gravity;
+        let let_go = fly(&PlayerInput::default(), jump);
+        assert!(let_go.length() > c.sprint_speed * 0.6 && let_go.length() < c.sprint_speed, "{let_go}");
+        // Letting go of sprint alone changes nothing until landing.
+        let walk = PlayerInput { forward: 1, ..default() };
+        assert!((fly(&walk, jump) - start).length() < 1e-3);
+        // Steering works, without gaining speed.
+        let aside = fly(&PlayerInput { right: 1, ..default() }, jump);
+        assert!(aside.x > 3.0 && aside.length() <= c.sprint_speed + 1e-3, "{aside}");
+        // On the ground everyone stops at once.
+        let landed = (0..10)
+            .fold(start, |v, _| next_velocity(v, &PlayerInput::default(), Life::Up, 0.0, true, &c, DT));
+        assert!(landed.length() < 0.1);
     }
 
     #[test]

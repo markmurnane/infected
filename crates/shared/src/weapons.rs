@@ -67,6 +67,10 @@ pub struct Loadout {
     trigger_spent: bool,
     /// Ticks until the weapon is up again after sprinting.
     lowered: u16,
+    /// The trigger was pulled before the weapon was up. It fires once it is.
+    queued: bool,
+    /// Ticks until sprinting may resume after a shot.
+    sprint_wait: u16,
     /// Ticks spent bringing the sights to the eye.
     aimed: u16,
     /// How far the last bullet strayed to the right and up.
@@ -92,6 +96,8 @@ impl Loadout {
             busy: 0,
             trigger_spent: false,
             lowered: 0,
+            queued: false,
+            sprint_wait: 0,
             aimed: 0,
             stray: [0; 2],
             shots: 0,
@@ -152,6 +158,13 @@ impl Loadout {
         self.lowered as f32 / ticks(config.sprint_out) as f32
     }
 
+    /// Shooting, aiming, melee and reloading cut a sprint off. It resumes by
+    /// itself afterwards if the player still wants to sprint.
+    pub fn free_to_sprint(&self, input: &PlayerInput) -> bool {
+        let using = input.fire || input.aim || input.melee || self.queued || self.sprint_wait > 0;
+        !using && matches!(self.hands, Hands::Ready | Hands::Drawing)
+    }
+
     /// The largest angle by which a bullet could stray now, in radians.
     pub fn spread(&self, config: &WeaponsConfig) -> f32 {
         config.gun(self.active).spread.to_radians() * (1.0 - self.aim(config))
@@ -166,10 +179,14 @@ impl Loadout {
     fn start(&mut self, hands: Hands, seconds: f32) {
         self.hands = hands;
         self.busy = ticks(seconds);
+        self.queued = false;
     }
 
     /// Advances one tick and returns the attack made in it, if any.
     pub fn step(&mut self, input: &PlayerInput, config: &WeaponsConfig) -> Option<AttackKind> {
+        // First, so that it is judged by the same state as in `move_players`.
+        let sprinting = input.wants_to_sprint() && self.free_to_sprint(input);
+        self.sprint_wait = self.sprint_wait.saturating_sub(1);
         self.busy = self.busy.saturating_sub(1);
         if self.busy == 0 {
             let size = config.gun(self.active).magazine;
@@ -183,18 +200,22 @@ impl Loadout {
             self.hands = Hands::Ready;
         }
         self.trigger_spent &= input.fire;
-        if input.sprinting() {
+        if sprinting {
             self.lowered = ticks(config.sprint_out);
         } else {
             self.lowered = self.lowered.saturating_sub(1);
         }
         let full = ticks(config.gun(self.active).aim_time);
-        let steady = !input.sprinting() && matches!(self.hands, Hands::Ready | Hands::Firing);
+        let steady = matches!(self.hands, Hands::Ready | Hands::Firing);
         self.aimed = if input.aim && steady {
             (self.aimed + 1).min(full)
         } else {
             self.aimed.min(full).saturating_sub(1)
         };
+
+        if input.fire && !self.trigger_spent && self.lowered > 0 && self.ammo().magazine > 0 {
+            self.queued = true;
+        }
 
         // Melee and switching weapons may interrupt a reload, which then has
         // to start over.
@@ -224,15 +245,16 @@ impl Loadout {
             self.start(Hands::Reloading, gun.reload_time);
             return None;
         }
-        if input.fire
+        let pulled = input.fire && (gun.automatic || !self.trigger_spent);
+        if (pulled || self.queued)
             && self.lowered == 0
             && ammo.magazine > 0
-            && (gun.automatic || !self.trigger_spent)
             && let Some(ammo) = self.slot_mut(self.active)
         {
             ammo.magazine -= 1;
             self.trigger_spent = true;
             self.shots = self.shots.wrapping_add(1);
+            self.sprint_wait = ticks(config.sprint_again);
             self.stray = stray(self.spread(config), self.shots, input);
             self.start(Hands::Firing, gun.fire_interval);
             return Some(AttackKind::Shot(self.active));
@@ -543,31 +565,75 @@ mod tests {
         assert!(loadout.aim(&config) > 0.0 && loadout.aim(&config) < 0.5);
         hold(&mut loadout, &config, &aim, config.pistol.aim_time);
         assert_eq!((loadout.aim(&config), loadout.spread(&config)), (1.0, 0.0));
-        // Firing keeps the sights up, sprinting and reloading do not.
+        // Neither firing nor holding the sprint key lowers the sights.
         hold(&mut loadout, &config, &PlayerInput { fire: true, ..aim.clone() }, 0.3);
         assert_eq!((loadout.aim(&config), loadout.shots), (1.0, 1));
         let sprint = PlayerInput { sprint: true, forward: 1, ..aim.clone() };
         hold(&mut loadout, &config, &sprint, 0.5);
-        assert_eq!(loadout.aim(&config), 0.0);
-        hold(&mut loadout, &config, &aim, 0.5);
-        assert_eq!(loadout.aim(&config), 1.0);
+        assert_eq!((loadout.aim(&config), loadout.lowered(&config)), (1.0, 0.0));
+        // Reloading does.
         hold(&mut loadout, &config, &PlayerInput { reload: true, ..aim }, 0.5);
         assert_eq!((loadout.hands, loadout.aim(&config)), (Hands::Reloading, 0.0));
     }
 
-    #[test]
-    fn sprinting_players_have_to_stop_to_shoot() {
+    fn sprint() -> PlayerInput {
+        PlayerInput { sprint: true, forward: 1, ..default() }
+    }
+
+    /// Someone who has been sprinting for a while.
+    fn sprinter() -> (Loadout, WeaponsConfig) {
         let (mut loadout, config) = setup();
-        let sprint = PlayerInput { sprint: true, forward: 1, ..fire() };
-        assert_eq!(hold(&mut loadout, &config, &sprint, 2.0), 0);
+        // One bullet short, so that reloading does something.
+        loadout.pistol = Some(Ammo { magazine: 11, reserve: 120 });
+        hold(&mut loadout, &config, &sprint(), 1.0);
         assert_eq!(loadout.lowered(&config), 1.0);
-        // The weapon has to come up first.
-        assert_eq!(hold(&mut loadout, &config, &fire(), config.sprint_out - 0.05), 0);
-        assert_eq!(hold(&mut loadout, &config, &fire(), 0.1), 1);
-        // Only actually sprinting counts, not just holding the key.
-        let standing = PlayerInput { sprint: true, ..default() };
-        hold(&mut loadout, &config, &standing, 0.5);
-        assert_eq!(hold(&mut loadout, &config, &PlayerInput { fire: true, ..standing }, 0.1), 1);
+        (loadout, config)
+    }
+
+    #[test]
+    fn a_click_while_sprinting_fires_once_the_weapon_is_up() {
+        let (mut loadout, config) = sprinter();
+        // As short as a click can be, and the sprint key stays down.
+        assert_eq!(loadout.step(&PlayerInput { fire: true, ..sprint() }, &config), None);
+        assert!(!loadout.free_to_sprint(&sprint()));
+        assert_eq!(hold(&mut loadout, &config, &sprint(), config.sprint_out - 0.05), 0);
+        assert_eq!(hold(&mut loadout, &config, &sprint(), 0.1), 1);
+        // The sprint resumes a moment after the shot, and nothing more is fired.
+        assert!(!loadout.free_to_sprint(&sprint()));
+        assert_eq!(hold(&mut loadout, &config, &sprint(), config.sprint_again + 0.1), 0);
+        assert!(loadout.free_to_sprint(&sprint()));
+        assert_eq!(loadout.lowered(&config), 1.0);
+    }
+
+    #[test]
+    fn holding_the_trigger_keeps_the_sprint_off() {
+        let (mut loadout, config) = sprinter();
+        loadout.give(WeaponKind::Rifle, &config);
+        hold(&mut loadout, &config, &sprint(), 1.0);
+        let shots = hold(&mut loadout, &config, &PlayerInput { fire: true, ..sprint() }, 1.0);
+        assert!((7..=9).contains(&shots), "{shots} shots");
+        assert_eq!(loadout.lowered(&config), 0.0);
+    }
+
+    #[test]
+    fn aiming_melee_and_reloading_cut_a_sprint_off() {
+        let (mut loadout, config) = sprinter();
+        hold(&mut loadout, &config, &PlayerInput { aim: true, ..sprint() }, 0.5);
+        assert_eq!((loadout.aim(&config), loadout.lowered(&config)), (1.0, 0.0));
+        assert!(loadout.free_to_sprint(&sprint()));
+
+        for (action, seconds) in [
+            (PlayerInput { melee: true, ..sprint() }, config.melee.interval),
+            (PlayerInput { reload: true, ..sprint() }, config.pistol.reload_time),
+        ] {
+            let (mut loadout, config) = sprinter();
+            loadout.step(&action, &config);
+            assert_eq!(hold(&mut loadout, &config, &sprint(), seconds - 0.1), 0);
+            assert!(!loadout.free_to_sprint(&sprint()), "{action:?}");
+            assert_eq!(loadout.lowered(&config), 0.0);
+            hold(&mut loadout, &config, &sprint(), 0.2);
+            assert_eq!(loadout.lowered(&config), 1.0, "{action:?}");
+        }
     }
 
     #[test]

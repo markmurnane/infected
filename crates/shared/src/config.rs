@@ -13,6 +13,7 @@ pub struct PlayerConfig {
     pub aim_speed: f32,
     pub ground_acceleration: f32,
     pub air_acceleration: f32,
+    pub air_drag: f32,
     pub jump_speed: f32,
     pub gravity: f32,
     pub terminal_speed: f32,
@@ -60,6 +61,7 @@ impl ZombieConfig {
 #[serde(deny_unknown_fields)]
 pub struct WeaponsConfig {
     pub sprint_out: f32,
+    pub sprint_again: f32,
     pub pistol: GunConfig,
     pub rifle: GunConfig,
     pub melee: MeleeConfig,
@@ -115,6 +117,7 @@ mod tests {
         let c = PlayerConfig::embedded();
         assert!(c.sprint_speed > c.walk_speed && c.walk_speed > c.aim_speed);
         assert!(c.aim_speed > c.crawl_speed && c.crawl_speed > 0.0);
+        assert!(c.air_drag < c.air_acceleration);
         assert!(c.gravity > 0.0 && c.jump_speed > 0.0);
     }
 

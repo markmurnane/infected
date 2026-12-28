@@ -2,6 +2,8 @@
 (
     // How long it takes to bring the weapon up after sprinting.
     sprint_out: 0.2,
+    // How long after a shot sprinting resumes, if the key is still held.
+    sprint_again: 0.35,
     pistol: (
         automatic: false,
         damage: 26,

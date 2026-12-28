@@ -109,10 +109,14 @@ their feet the match is over, so a solo player who goes down has lost.
 
 Shots from the hip stray at random, within the circle that the crosshair shows.
 Holding the right mouse button looks down the sights: shots go exactly where they
-point, at the price of walking slower. Sprinting takes both arms, so nobody can
-shoot or aim until they stop, and the weapon needs a moment to come back up. The
-numbers are in `weapons.ron` (`spread`, `aim_time`, `zoom`, `sprint_out`) and
-`player.ron` (`aim_speed`).
+point, at the price of walking slower. Sprinting takes both arms, so shooting,
+aiming, melee and reloading cut it off. It resumes by itself if the key is still
+held. After a sprint the weapon needs a moment to come up before it fires.
+
+Jumps keep the speed they began with. It fades slowly when no direction is held.
+
+The numbers are in `weapons.ron` (`spread`, `aim_time`, `zoom`, `sprint_out`,
+`sprint_again`) and `player.ron` (`aim_speed`, `air_acceleration`, `air_drag`).
 
 The client and the server each work out where a bullet strays, from the number of
 the shot and the exact view direction, so the tracer shows the real path.

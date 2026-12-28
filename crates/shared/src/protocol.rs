@@ -10,7 +10,7 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// Identifies incompatible builds: bump it when the protocol changes.
-pub const PROTOCOL_ID: u64 = 6;
+pub const PROTOCOL_ID: u64 = 7;
 
 /// A player character. `slot` is 0..MAX_PLAYERS and picks the colour.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,8 +87,9 @@ pub struct PlayerInput {
 }
 
 impl PlayerInput {
-    /// Sprinting only works forwards, and keeps both arms busy.
-    pub fn sprinting(&self) -> bool {
+    /// Sprinting only works forwards. Using a weapon cuts it off, which is up
+    /// to `Loadout::free_to_sprint`.
+    pub fn wants_to_sprint(&self) -> bool {
         self.sprint && self.forward > 0
     }
 }

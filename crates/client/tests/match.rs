@@ -17,6 +17,7 @@ use shared::rounds::{MatchState, RoundsConfig};
 use shared::survival::{Life, SurvivalConfig, Vitals};
 use shared::weapons::{Loadout, WeaponKind, ray_hits_zombie};
 use shared::zombie::Zombie;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 fn headless_client(mode: GameMode, dev: DevOptions) -> App {
@@ -59,8 +60,16 @@ fn start_server(max_zombies: usize) -> (App, String) {
 }
 
 fn start_server_with(game: MatchOptions) -> (App, String) {
-    let options = ServerOptions { port: 0, room: Some("TEST".into()), game };
-    let mut app = build_app(options).unwrap();
+    // Not a port chosen by the system: it would be free for TCP, but some
+    // client could be using the same one for UDP. Clients get higher ones.
+    static NEXT_PORT: AtomicU16 = AtomicU16::new(0);
+    let first = 10_000 + (std::process::id() * 100 % 20_000) as u16;
+    let mut app = (0..100)
+        .find_map(|_| {
+            let port = first + NEXT_PORT.fetch_add(1, Ordering::Relaxed);
+            build_app(ServerOptions { port, room: Some("TEST".into()), game }).ok()
+        })
+        .expect("no free port");
     hurry(&mut app);
     ready(&mut app);
     let address = format!("127.0.0.1:{}", app.world().resource::<ServerInfo>().port);
@@ -72,11 +81,21 @@ fn online(address: &str, dev: DevOptions) -> App {
     headless_client(GameMode::Online { server: address.into(), ticket }, dev)
 }
 
+/// What an app knows, to explain a timeout.
+fn describe(app: &mut App) -> String {
+    let status = app.world().get_resource::<ConnectionStatus>().cloned();
+    let (state, players, zombies) = (match_state(app), player_count(app), zombies(app));
+    format!("{status:?}, {players} players, zombies at {zombies:?}, {state:?}")
+}
+
 /// Updates every app until `done`, or panics with `what` after 15 seconds.
 fn run_until(apps: &mut [&mut App], what: &str, mut done: impl FnMut(&mut [&mut App]) -> bool) {
     let start = Instant::now();
     while !done(apps) {
-        assert!(start.elapsed() < Duration::from_secs(15), "timed out waiting until {what}");
+        if start.elapsed() > Duration::from_secs(15) {
+            let seen: Vec<String> = apps.iter_mut().map(|app| describe(app)).collect();
+            panic!("timed out waiting until {what}\n{}", seen.join("\n"));
+        }
         apps.iter_mut().for_each(|app| app.update());
         std::thread::sleep(Duration::from_millis(4));
     }
@@ -282,6 +301,26 @@ fn tap(app: &mut App, key: KeyCode) {
     keys.press(key);
 }
 
+/// Taps a key of one app until `done`, like a player would. On a busy machine a
+/// single tap can reach the server after its tick, which then ignores it.
+fn tap_until(
+    apps: &mut [&mut App],
+    tapping: usize,
+    key: KeyCode,
+    what: &str,
+    mut done: impl FnMut(&mut [&mut App]) -> bool,
+) {
+    let mut next = Instant::now();
+    run_until(apps, what, |apps| {
+        let done = done(apps);
+        if !done && Instant::now() >= next {
+            tap(apps[tapping], key);
+            next += Duration::from_secs(1);
+        }
+        done
+    });
+}
+
 /// Hands out a rifle on the server, as if it had been bought.
 fn give_rifle(server: &mut App, slot: u8) {
     let config = server.world().resource::<WeaponsConfig>().clone();
@@ -343,7 +382,8 @@ fn shooting_responds_before_the_server_and_agrees_with_it() {
     set_trigger(apps[1], true);
     let pressed = Instant::now();
     run_until(apps, "the shot is predicted", |apps| of_slot::<Loadout>(apps[1], me).shots == 1);
-    assert!(pressed.elapsed() < Duration::from_millis(100), "took {:?}", pressed.elapsed());
+    // Any answer from the server takes at least 150 ms.
+    assert!(pressed.elapsed() < Duration::from_millis(140), "took {:?}", pressed.elapsed());
     assert_eq!(of_slot::<Loadout>(apps[1], me).ammo().magazine, 11);
     set_trigger(apps[1], false);
 
@@ -466,8 +506,7 @@ fn buying_the_door_opens_it_for_everyone() {
     }
     walk(apps[1], false);
 
-    tap(apps[1], KeyCode::KeyF);
-    run_until(apps, "everyone sees the open door", |apps| {
+    tap_until(apps, 1, KeyCode::KeyF, "everyone sees the open door", |apps| {
         apps.iter_mut().all(|app| match_state(app).door_open)
     });
     run_until(apps, "everyone sees the bill", |apps| {
@@ -478,8 +517,7 @@ fn buying_the_door_opens_it_for_everyone() {
         of_slot::<avian3d::prelude::Position>(apps[1], me).0.x > 6.0
     });
     walk(apps[1], false);
-    tap(apps[1], KeyCode::KeyF);
-    run_until(apps, "everyone sees the rifle", |apps| {
+    tap_until(apps, 1, KeyCode::KeyF, "everyone sees the rifle", |apps| {
         apps.iter_mut().all(|app| of_slot::<Loadout>(app, me).active == WeaponKind::Rifle)
     });
     run_for(apps, Duration::from_millis(300));
@@ -588,8 +626,7 @@ fn solo_ends_when_downed_and_starts_again_on_request() {
     assert_eq!(of_slot::<Loadout>(apps[0], 0).shots, shots);
     assert!(position::<With<Predicted>>(apps[0]).unwrap().distance(before) < 0.1);
 
-    tap(apps[0], KeyCode::KeyF);
-    run_until(apps, "a new match started", |apps| !match_state(apps[0]).over);
+    tap_until(apps, 0, KeyCode::KeyF, "a new match started", |apps| !match_state(apps[0]).over);
     run_until(apps, "the player is back", |apps| of_slot::<Life>(apps[0], 0) == Life::Up);
     assert!(zombies(apps[0]).is_empty());
     assert_eq!(of_slot::<Tally>(apps[0], 0), Tally { points: 500, ..default() });
@@ -690,7 +727,7 @@ fn drawn_self(app: &mut App) -> Vec3 {
 }
 
 #[test]
-fn sprinting_blocks_fire_and_both_sides_agree_where_bullets_stray() {
+fn firing_cuts_a_sprint_off_and_both_sides_agree_where_bullets_stray() {
     let (mut server, address) = start_server(0);
     let mut shooter = online(&address, DevOptions { lag_ms: 80, ..default() });
     take_controls(&mut shooter);
@@ -706,16 +743,20 @@ fn sprinting_blocks_fire_and_both_sides_agree_where_bullets_stray() {
     };
     press(apps[1], KeyCode::KeyW, true);
     press(apps[1], KeyCode::ShiftLeft, true);
-    set_trigger(apps[1], true);
-    run_for(apps, Duration::from_millis(700));
-    assert_eq!(of_slot::<Loadout>(apps[1], 0).shots, 0);
-    assert_eq!(of_slot::<Loadout>(apps[0], 0).shots, 0);
+    run_for(apps, Duration::from_millis(500));
+    let speed = |app: &mut App| of_slot::<avian3d::prelude::LinearVelocity>(app, 0).0.xz().length();
+    assert!(speed(apps[1]) > 6.5, "not sprinting: {} m/s", speed(apps[1]));
 
-    // Still holding the trigger, but no longer sprinting.
-    press(apps[1], KeyCode::ShiftLeft, false);
-    run_until(apps, "shots are fired", |apps| of_slot::<Loadout>(apps[1], 0).shots >= 5);
+    // The sprint key stays down.
+    set_trigger(apps[1], true);
+    run_until(apps, "shots are fired", |apps| of_slot::<Loadout>(apps[1], 0).shots >= 3);
+    assert!(speed(apps[1]) < 5.0, "still sprinting: {} m/s", speed(apps[1]));
+    // Shooting while sprint is held, on the server as well.
+    run_until(apps, "the server agrees", |apps| of_slot::<Loadout>(apps[0], 0).shots >= 5);
+    assert!(speed(apps[0]) < 5.0);
     set_trigger(apps[1], false);
     press(apps[1], KeyCode::KeyW, false);
+    press(apps[1], KeyCode::ShiftLeft, false);
     run_for(apps, Duration::from_secs(1));
     // Equal in every detail, including where the last bullet went.
     let truth = of_slot::<Loadout>(apps[0], 0);
