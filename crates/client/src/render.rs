@@ -5,9 +5,10 @@ use avian3d::prelude::*;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 use lightyear::prelude::*;
-use shared::map::{MapBox, Surface};
+use shared::map::{MapBox, Surface, ZOMBIE_SPAWNS};
 use shared::movement::{EYE_OFFSET, PLAYER_HEIGHT, PLAYER_RADIUS};
 use shared::protocol::{Player, PlayerLook};
+use shared::zombie::{ZOMBIE_HEIGHT, ZOMBIE_RADIUS, Zombie};
 
 pub struct RenderPlugin;
 
@@ -15,8 +16,9 @@ impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ClearColor(Color::srgb(0.05, 0.06, 0.09)));
         app.insert_resource(GlobalAmbientLight { brightness: 250.0, ..default() });
-        app.add_systems(Startup, setup);
-        app.add_systems(Update, (add_map_meshes, add_remote_bodies, turn_remote_bodies));
+        app.add_systems(Startup, (setup, mark_zombie_spawns));
+        app.init_resource::<ZombieArt>();
+        app.add_systems(Update, (add_map_meshes, add_remote_bodies, turn_remote_bodies, add_zombie_bodies));
         app.add_systems(
             PostUpdate,
             // After lightyear wrote the smoothed position to Transform.
@@ -48,7 +50,7 @@ fn setup(mut commands: Commands) {
         // The default tonemapper needs lookup tables that would grow the download.
         Tonemapping::Reinhard,
         Projection::Perspective(PerspectiveProjection { fov: 75f32.to_radians(), near: 0.05, ..default() }),
-        Transform::from_xyz(0.0, 8.0, 14.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(0.0, 18.0, 16.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((
         DirectionalLight { illuminance: 6_000.0, ..default() },
@@ -66,6 +68,7 @@ fn add_map_meshes(
         let color = match b.surface {
             Surface::Floor => Color::srgb(0.30, 0.32, 0.35),
             Surface::Wall => Color::srgb(0.45, 0.47, 0.52),
+            Surface::DoorFrame => Color::srgb(0.75, 0.55, 0.15),
             Surface::Crate => Color::srgb(0.55, 0.42, 0.28),
         };
         commands.entity(entity).insert((
@@ -111,6 +114,68 @@ fn add_remote_bodies(
                     ));
                 });
         });
+    }
+}
+
+/// Shared by every zombie, so a crowd can be drawn in few batches.
+#[derive(Resource)]
+struct ZombieArt {
+    body: Handle<Mesh>,
+    arm: Handle<Mesh>,
+    skin: Handle<StandardMaterial>,
+    arm_skin: Handle<StandardMaterial>,
+}
+
+impl FromWorld for ZombieArt {
+    fn from_world(world: &mut World) -> Self {
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
+        let body = meshes.add(Capsule3d::new(ZOMBIE_RADIUS, ZOMBIE_HEIGHT - 2.0 * ZOMBIE_RADIUS));
+        let arm = meshes.add(Cuboid::new(0.12, 0.12, 0.6));
+        let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
+        let mut matte = |r, g, b| {
+            materials.add(StandardMaterial {
+                base_color: Color::srgb(r, g, b),
+                perceptual_roughness: 0.9,
+                ..default()
+            })
+        };
+        Self { body, arm, skin: matte(0.33, 0.42, 0.22), arm_skin: matte(0.47, 0.56, 0.33) }
+    }
+}
+
+/// Outstretched arms show which way a zombie is facing.
+fn add_zombie_bodies(
+    mut commands: Commands,
+    art: Res<ZombieArt>,
+    zombies: Query<Entity, (With<Zombie>, With<Position>, With<Rotation>, Without<Children>)>,
+) {
+    for zombie in &zombies {
+        commands.entity(zombie).insert(Visibility::default()).with_children(|root| {
+            root.spawn((Mesh3d(art.body.clone()), MeshMaterial3d(art.skin.clone())));
+            for x in [-0.22, 0.22] {
+                root.spawn((
+                    Mesh3d(art.arm.clone()),
+                    MeshMaterial3d(art.arm_skin.clone()),
+                    Transform::from_xyz(x, 0.4, -0.5),
+                ));
+            }
+        });
+    }
+}
+
+fn mark_zombie_spawns(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let mesh = meshes.add(Cuboid::new(1.4, 0.02, 1.4));
+    let material = materials.add(Color::srgb(0.35, 0.08, 0.08));
+    for at in ZOMBIE_SPAWNS {
+        commands.spawn((
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            Transform::from_translation(at),
+        ));
     }
 }
 

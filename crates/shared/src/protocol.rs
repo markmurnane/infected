@@ -1,3 +1,4 @@
+use crate::zombie::Zombie;
 use bevy::curve::{Curve, Ease, FunctionCurve, Interval};
 use bevy::ecs::entity::{EntityMapper, MapEntities};
 use bevy::prelude::*;
@@ -6,7 +7,7 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// Identifies incompatible builds: bump it when the protocol changes.
-pub const PROTOCOL_ID: u64 = 1;
+pub const PROTOCOL_ID: u64 = 2;
 
 /// A player character. `slot` is 0..MAX_PLAYERS and picks the colour.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +74,7 @@ impl Plugin for ProtocolPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(input::native::InputPlugin::<PlayerInput>::default());
         app.component::<Player>().replicate();
+        app.component::<Zombie>().replicate();
         app.component::<PlayerLook>().replicate().add_linear_interpolation();
         // Position and LinearVelocity are registered by LightyearAvianPlugin.
     }

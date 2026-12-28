@@ -7,6 +7,7 @@ use lightyear::prelude::Predicted;
 use serde_json::json;
 use shared::join::JoinTicket;
 use shared::protocol::Player;
+use shared::zombie::Zombie;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -20,14 +21,15 @@ extern "C" {
 }
 
 #[wasm_bindgen]
-pub fn start_solo(bot: bool) {
-    crate::run(GameMode::Solo, DevOptions { bot, lag_ms: 0 });
+pub fn start_solo(bot: bool, max_zombies: Option<u32>) {
+    let max_zombies = max_zombies.map(|n| n as usize);
+    crate::run(GameMode::Solo, DevOptions { bot, max_zombies, ..default() });
 }
 
 #[wasm_bindgen]
 pub fn start_online(server: String, ticket: &str, bot: bool, lag_ms: u32) -> Result<(), JsError> {
     let ticket: JoinTicket = serde_json::from_str(ticket)?;
-    crate::run(GameMode::Online { server, ticket }, DevOptions { bot, lag_ms: lag_ms.into() });
+    crate::run(GameMode::Online { server, ticket }, DevOptions { bot, lag_ms: lag_ms.into(), ..default() });
     Ok(())
 }
 
@@ -40,10 +42,17 @@ pub fn report_status(status: Res<ConnectionStatus>) {
 }
 
 /// Machine-readable state for the browser smoke test and measurements.
-pub fn publish_stats(fps: f64, rtt: Option<u128>, players: &Query<(&Player, &Transform, Has<Predicted>)>) {
+pub fn publish_stats(
+    fps: f64,
+    rtt: Option<u128>,
+    players: &Query<(&Player, &Transform, Has<Predicted>)>,
+    zombies: &Query<&Transform, With<Zombie>>,
+) {
     let players: Vec<_> = players
         .iter()
         .map(|(player, at, me)| json!({ "slot": player.slot, "me": me, "pos": at.translation.to_array() }))
         .collect();
-    stats(&json!({ "fps": fps, "rtt": rtt.map(|ms| ms as u64), "players": players }).to_string());
+    let zombies: Vec<_> = zombies.iter().map(|at| at.translation.to_array()).collect();
+    let rtt = rtt.map(|ms| ms as u64);
+    stats(&json!({ "fps": fps, "rtt": rtt, "players": players, "zombies": zombies }).to_string());
 }

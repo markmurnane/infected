@@ -5,6 +5,8 @@
 pub mod dedicated;
 #[cfg(feature = "dedicated")]
 mod join_http;
+mod nav;
+mod zombies;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -15,11 +17,16 @@ use shared::movement::{PLAYER_HEIGHT, player_physics};
 use shared::protocol::{Player, PlayerInput, PlayerLook};
 use shared::{MAX_PLAYERS, SEND_INTERVAL, map};
 
-pub struct GameServerPlugin;
+#[derive(Default)]
+pub struct GameServerPlugin {
+    /// Lowers the number of zombies alive at once, for testing.
+    pub max_zombies: Option<usize>,
+}
 
 impl Plugin for GameServerPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ReplicationMetadata::new(SEND_INTERVAL));
+        app.add_plugins(zombies::ZombiePlugin { max_zombies: self.max_zombies });
         app.add_observer(prepare_link);
         app.add_observer(spawn_player);
     }

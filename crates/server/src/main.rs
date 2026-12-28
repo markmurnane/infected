@@ -1,16 +1,20 @@
 use bevy::log::LogPlugin;
 use server::dedicated::{ServerInfo, ServerOptions, build_app};
 
-const USAGE: &str = "usage: server [--port 5577] [--room CODE]";
+const USAGE: &str = "usage: server [--port 5577] [--room CODE] [--zombies N]";
 
 fn main() {
-    let mut options = ServerOptions { port: shared::DEFAULT_PORT, room: None };
+    let mut options = ServerOptions { port: shared::DEFAULT_PORT, room: None, max_zombies: None };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match (arg.as_str(), args.next()) {
             ("--port", Some(value)) => match value.parse() {
                 Ok(port) => options.port = port,
                 Err(_) => exit(&format!("invalid port: {value}\n{USAGE}")),
+            },
+            ("--zombies", Some(value)) => match value.parse() {
+                Ok(max) => options.max_zombies = Some(max),
+                Err(_) => exit(&format!("invalid number of zombies: {value}\n{USAGE}")),
             },
             ("--room", Some(value))
                 if value.chars().all(|c| c.is_ascii_alphanumeric()) && !value.is_empty() =>

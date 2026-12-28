@@ -1,0 +1,16 @@
+// Distances in metres, times in seconds.
+(
+    speed: 3.0,
+    // Each zombie's speed differs by up to this fraction, so crowds spread out.
+    speed_variation: 0.2,
+    // Radians per second.
+    turn_speed: 7.0,
+    // How close a zombie walks up to its target.
+    stop_distance: 1.1,
+    // How often each zombie picks the nearest player and a new path.
+    repath_interval: 0.25,
+    max_active: 24,
+    spawn_interval: 1.0,
+    // Zombies never appear closer to a player than this.
+    min_spawn_distance: 6.0,
+)

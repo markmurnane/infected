@@ -4,7 +4,7 @@
 #[cfg(target_family = "wasm")]
 fn main() {
     std::hint::black_box((
-        client::web::start_solo as fn(_),
+        client::web::start_solo as fn(_, _),
         client::web::start_online as fn(_, _, _, _) -> _,
     ));
 }
@@ -14,7 +14,7 @@ fn main() {
     use client::DevOptions;
     use client::net::GameMode;
 
-    const USAGE: &str = "usage: infected --solo | --server 127.0.0.1:5577 --room CODE  [--bot] [--lag MS]";
+    const USAGE: &str = "usage: infected --solo | --server 127.0.0.1:5577 --room CODE  [--bot] [--lag MS] [--zombies N, solo only]";
     let (mut solo, mut server, mut room) = (false, None, None);
     let mut dev = DevOptions::default();
     let mut args = std::env::args().skip(1);
@@ -30,6 +30,10 @@ fn main() {
             "--room" => room = args.next(),
             "--lag" => match args.next().and_then(|ms| ms.parse().ok()) {
                 Some(ms) => dev.lag_ms = ms,
+                None => fail(USAGE),
+            },
+            "--zombies" => match args.next().and_then(|n| n.parse().ok()) {
+                Some(max) => dev.max_zombies = Some(max),
                 None => fail(USAGE),
             },
             _ => fail(USAGE),

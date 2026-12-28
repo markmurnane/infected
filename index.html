@@ -40,7 +40,8 @@
 </div>
 <script>
   // Query options: server, room (prefill the form); for development also
-  // auto=online|solo, bot=1 (walk in circles) and lag=MS.
+  // auto=online|solo, bot=1 (walk in circles), lag=MS (online) and
+  // zombies=N (solo; online it is a server option).
   const $ = id => document.getElementById(id);
   const query = new URLSearchParams(location.search);
   const canvas = $("game");
@@ -103,7 +104,7 @@
     }
   }
   function playSolo() {
-    begin(() => wasmBindings.start_solo(query.has("bot")));
+    begin(() => wasmBindings.start_solo(query.has("bot"), query.has("zombies") ? Number(query.get("zombies")) : undefined));
   }
 
   $("form").addEventListener("submit", event => {

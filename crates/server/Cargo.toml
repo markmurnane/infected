@@ -27,4 +27,6 @@ shared.workspace = true
 bevy.workspace = true
 avian3d.workspace = true
 lightyear = { workspace = true, features = ["server"] }
+vleue_navigator.workspace = true
+rand.workspace = true
 serde_json.workspace = true

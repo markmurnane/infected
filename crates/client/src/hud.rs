@@ -8,6 +8,7 @@ use bevy::time::common_conditions::on_timer;
 use core::time::Duration;
 use lightyear::prelude::*;
 use shared::protocol::Player;
+use shared::zombie::Zombie;
 
 pub struct HudPlugin;
 
@@ -51,6 +52,7 @@ fn update_status(
     link: Option<Res<ClientLink>>,
     pings: Query<&PingManager>,
     players: Query<(&Player, &Transform, Has<Predicted>)>,
+    zombies: Query<&Transform, With<Zombie>>,
     mut text: Single<&mut Text, With<StatusText>>,
 ) {
     let fps =
@@ -62,7 +64,7 @@ fn update_status(
     if let Some(rtt) = rtt {
         line += &format!("   {rtt} ms");
     }
-    line += &format!("   {} player(s)", players.iter().len());
+    line += &format!("   {} player(s)   {} zombie(s)", players.iter().len(), zombies.iter().len());
     if let Some((me, ..)) = players.iter().find(|(.., predicted)| *predicted) {
         line += &format!("   you are player {}", me.slot + 1);
     }
@@ -77,5 +79,5 @@ fn update_status(
     text.0 = line;
 
     #[cfg(target_family = "wasm")]
-    crate::web::publish_stats(fps, rtt, &players);
+    crate::web::publish_stats(fps, rtt, &players, &zombies);
 }

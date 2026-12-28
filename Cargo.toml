@@ -19,6 +19,9 @@ avian3d = { version = "0.8", default-features = false, features = ["3d", "parry-
 lightyear = { version = "=0.31.0", default-features = false, features = [
     "std", "replication", "prediction", "interpolation", "netcode", "webtransport", "input_native", "avian3d", "frame_interpolation",
 ] }
+# The navmesh. Default features only add debug drawing.
+vleue_navigator = { version = "0.17", default-features = false }
+rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ron = "0.12"

@@ -14,6 +14,7 @@ use lightyear::prelude::*;
 use shared::join::{JoinTicket, from_hex};
 use shared::movement::player_physics;
 use shared::protocol::Player;
+use shared::zombie::Zombie;
 use shared::{SharedPlugin, tick_duration};
 
 pub enum GameMode {
@@ -54,7 +55,8 @@ impl Plugin for NetPlugin {
         app.add_plugins(ClientPlugins { tick_duration: tick_duration() });
         app.add_plugins(SharedPlugin);
         if solo {
-            app.add_plugins(::server::GameServerPlugin);
+            app.add_plugins(::server::GameServerPlugin { max_zombies: self.dev.max_zombies });
+            app.add_observer(smooth_solo_zombie);
         }
         if !app.is_plugin_added::<FrameInterpolationPlugin>() {
             app.add_plugins(FrameInterpolationPlugin);
@@ -145,6 +147,12 @@ fn setup_predicted_player(
     if players.contains(added.entity) {
         commands.entity(added.entity).insert((player_physics(), FrameInterpolate));
     }
+}
+
+/// Solo zombies are the server's own entities, which only move once per tick.
+/// Online, interpolation already moves them every frame.
+fn smooth_solo_zombie(added: On<Add<Zombie>>, mut commands: Commands) {
+    commands.entity(added.entity).insert(FrameInterpolate);
 }
 
 fn on_connected(
