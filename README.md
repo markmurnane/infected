@@ -30,7 +30,7 @@ cargo run -p client -- --server 127.0.0.1:5577 --room TEST
 ```
 
 Controls: click to capture the mouse, then WASD to move, Shift to sprint, Space to
-jump, left button to fire, R to reload, V for melee, F to buy or (held) to help a
+jump, left button to fire, right button (held) to aim, R to reload, V for melee, F to buy or (held) to help a
 teammate up, 1 / 2 or the wheel to switch weapon, Esc to release the mouse.
 
 ## Test it
@@ -104,6 +104,18 @@ At 0 health a player is downed: they can crawl and shoot, and a teammate can hel
 them up by holding F next to them. Without help they die, watch a teammate, and
 return with a pistol and their points when the round is over. Once nobody is on
 their feet the match is over, so a solo player who goes down has lost.
+
+## Aiming and sprinting
+
+Shots from the hip stray at random, within the circle that the crosshair shows.
+Holding the right mouse button looks down the sights: shots go exactly where they
+point, at the price of walking slower. Sprinting takes both arms, so nobody can
+shoot or aim until they stop, and the weapon needs a moment to come back up. The
+numbers are in `weapons.ron` (`spread`, `aim_time`, `zoom`, `sprint_out`) and
+`player.ron` (`aim_speed`).
+
+The client and the server each work out where a bullet strays, from the number of
+the shot and the exact view direction, so the tracer shows the real path.
 
 ## How joining works
 

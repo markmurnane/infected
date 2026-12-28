@@ -3,6 +3,7 @@
 
 use crate::input::{LocalLook, MouseCaptured};
 use crate::net::{ClientLink, ConnectionStatus};
+use crate::view::Stance;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::time::common_conditions::on_timer;
@@ -26,7 +27,7 @@ impl Plugin for HudPlugin {
             (
                 update_ammo,
                 update_health,
-                mark_hits,
+                update_crosshair,
                 update_score,
                 update_banner,
                 update_details,
@@ -45,8 +46,9 @@ struct StatusText;
 #[derive(Component)]
 struct AmmoText;
 
+/// One line of the crosshair, on this side of the middle.
 #[derive(Component)]
-struct Crosshair;
+struct Crosshair(IVec2);
 
 #[derive(Component)]
 struct RoundText;
@@ -158,19 +160,14 @@ fn spawn_hud(mut commands: Commands) {
         TextFont::from_font_size(22.0),
         TextColor(Color::WHITE),
     ));
-    commands.spawn((
-        Crosshair,
-        Node {
-            position_type: PositionType::Absolute,
-            left: percent(50),
-            top: percent(50),
-            width: px(4),
-            height: px(4),
-            margin: UiRect { left: px(-2), top: px(-2), ..default() },
-            ..default()
-        },
-        BackgroundColor(Color::WHITE),
-    ));
+    // Four lines around the middle, which `update_crosshair` puts in place.
+    for direction in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+        commands.spawn((
+            Crosshair(direction),
+            Node { position_type: PositionType::Absolute, left: percent(50), top: percent(50), ..default() },
+            BackgroundColor(Color::NONE),
+        ));
+    }
 }
 
 fn update_score(
@@ -364,38 +361,49 @@ fn update_ammo(me: Query<&Loadout, With<Predicted>>, mut text: Single<&mut Text,
     text.set_if_neq(Text(format!("{name}\n{count}")));
 }
 
-/// Flashes the crosshair when the server confirms a hit: yellow, or red for a
-/// kill.
-fn mark_hits(
+/// The lines are as far apart as bullets stray, and gone when they would be in
+/// the way of the sights or nothing can be shot. They flash when the server
+/// confirms a hit: yellow, or red for a kill.
+fn update_crosshair(
     time: Res<Time>,
-    me: Query<(&Tally, &Life), With<Predicted>>,
+    config: Res<WeaponsConfig>,
+    stance: Res<Stance>,
+    window: Single<&Window>,
+    me: Query<(&Tally, &Life, &Loadout), With<Predicted>>,
     mut last: Local<Option<Tally>>,
-    mut left: Local<f32>,
-    mut crosshair: Single<(&mut Node, &mut BackgroundColor), With<Crosshair>>,
+    mut flash: Local<(f32, bool)>,
+    mut lines: Query<(&Crosshair, &mut Node, &mut BackgroundColor)>,
 ) {
-    let (node, color) = &mut *crosshair;
+    let Ok((tally, life, loadout)) = me.single() else { return };
+    let (left, kill) = &mut *flash;
     *left -= time.delta_secs();
-    let mut rest = Color::WHITE;
-    if let Ok((tally, life)) = me.single() {
-        if *life == Life::Dead {
-            rest = Color::NONE;
-        }
-        if let Some(last) = *last
-            && tally.hits > last.hits
-        {
-            let kill = tally.kills > last.kills;
-            *left = if kill { 0.25 } else { 0.12 };
-            color.0 = if kill { Color::srgb(1.0, 0.15, 0.1) } else { Color::srgb(1.0, 0.85, 0.1) };
-        }
-        *last = Some(*tally);
+    if last.is_some_and(|last| tally.hits > last.hits) {
+        *kill = last.is_some_and(|last| tally.kills > last.kills);
+        *left = if *kill { 0.25 } else { 0.12 };
     }
-    let size = if *left > 0.0 { 10 } else { 4 };
-    if *left <= 0.0 {
-        color.set_if_neq(BackgroundColor(rest));
-    }
-    if node.width != px(size) {
-        (node.width, node.height) = (px(size), px(size));
-        node.margin = UiRect { left: px(-size / 2), top: px(-size / 2), ..default() };
+    *last = Some(*tally);
+
+    let color = match (*life, *left > 0.0, *kill) {
+        (Life::Dead, ..) => Color::NONE,
+        (_, true, true) => Color::srgb(1.0, 0.15, 0.1),
+        (_, true, false) => Color::srgb(1.0, 0.85, 0.1),
+        _ => Color::srgba(1.0, 1.0, 1.0, (1.0 - 2.0 * stance.aim.max(stance.run)).max(0.0)),
+    };
+    let half_height = window.height() / 2.0;
+    let per_radian = stance.zoom * half_height / (crate::view::FOV / 2.0).tan();
+    const LENGTH: f32 = 9.0;
+    const WIDTH: f32 = 2.0;
+    let gap = (loadout.spread(&config).tan() * per_radian).round().max(6.0);
+    for (Crosshair(direction), mut node, mut background) in &mut lines {
+        let size = if direction.x != 0 { Vec2::new(LENGTH, WIDTH) } else { Vec2::new(WIDTH, LENGTH) };
+        let corner = direction.as_vec2() * (gap + LENGTH / 2.0) - size / 2.0;
+        node.set_if_neq(Node {
+            width: px(size.x),
+            height: px(size.y),
+            margin: UiRect { left: px(corner.x), top: px(corner.y), ..default() },
+            ..node.clone()
+        });
+        background.set_if_neq(BackgroundColor(color));
     }
 }
 
@@ -408,6 +416,7 @@ fn update_status(
     players: Query<(&Player, &Transform, &Life, Has<Predicted>)>,
     zombies: Query<&Transform, With<Zombie>>,
     me: Query<(&Loadout, &Tally, &Vitals, &Life), With<Predicted>>,
+    #[cfg(target_family = "wasm")] stance: Res<Stance>,
     #[cfg(target_family = "wasm")] state: Query<&MatchState>,
     #[cfg(target_family = "wasm")] prompt: Single<&Text, (With<Prompt>, Without<StatusText>)>,
     mut text: Single<&mut Text, With<StatusText>>,
@@ -439,5 +448,14 @@ fn update_status(
     text.0 = line;
 
     #[cfg(target_family = "wasm")]
-    crate::web::publish_stats(fps, rtt, &players, &zombies, me.single().ok(), state.single().ok(), &prompt.0);
+    crate::web::publish_stats(
+        fps,
+        rtt,
+        &players,
+        &zombies,
+        &stance,
+        me.single().ok(),
+        state.single().ok(),
+        &prompt.0,
+    );
 }

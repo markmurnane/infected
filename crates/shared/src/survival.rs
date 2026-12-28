@@ -118,6 +118,7 @@ mod tests {
             sprint: true,
             jump: true,
             fire: true,
+            aim: true,
             reload: true,
             melee: true,
             interact: true,
@@ -127,7 +128,7 @@ mod tests {
         };
         assert_eq!(Life::Up.filter(&all), all);
         let downed = Life::Downed.filter(&all);
-        assert!(downed.fire && downed.reload && downed.forward == 1);
+        assert!(downed.fire && downed.aim && downed.reload && downed.forward == 1);
         assert!(!(downed.sprint || downed.jump || downed.melee || downed.interact || downed.interact_held));
         assert_eq!(Life::Dead.filter(&all), PlayerInput { yaw: 1.0, ..default() });
     }

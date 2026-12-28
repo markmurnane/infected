@@ -10,6 +10,7 @@ use crate::zombie::{ZOMBIE_HEIGHT, ZOMBIE_RADIUS};
 use crate::{GameLayer, TICK_RATE};
 use avian3d::prelude::*;
 use bevy::prelude::*;
+use core::f32::consts::TAU;
 use lightyear::prelude::input::native::ActionState;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -64,6 +65,12 @@ pub struct Loadout {
     busy: u16,
     /// The trigger has fired and was not released since.
     trigger_spent: bool,
+    /// Ticks until the weapon is up again after sprinting.
+    lowered: u16,
+    /// Ticks spent bringing the sights to the eye.
+    aimed: u16,
+    /// How far the last bullet strayed to the right and up.
+    stray: [i16; 2],
     /// Attacks so far. Clients play an effect whenever these go up.
     pub shots: u32,
     pub swings: u32,
@@ -84,6 +91,9 @@ impl Loadout {
             hands: Hands::Ready,
             busy: 0,
             trigger_spent: false,
+            lowered: 0,
+            aimed: 0,
+            stray: [0; 2],
             shots: 0,
             swings: 0,
         }
@@ -132,6 +142,27 @@ impl Loadout {
         }
     }
 
+    /// How far the sights are up: 0 when firing from the hip, 1 when aiming.
+    pub fn aim(&self, config: &WeaponsConfig) -> f32 {
+        (self.aimed as f32 / ticks(config.gun(self.active).aim_time) as f32).min(1.0)
+    }
+
+    /// How far the weapon is out of the way because of sprinting, 0 to 1.
+    pub fn lowered(&self, config: &WeaponsConfig) -> f32 {
+        self.lowered as f32 / ticks(config.sprint_out) as f32
+    }
+
+    /// The largest angle by which a bullet could stray now, in radians.
+    pub fn spread(&self, config: &WeaponsConfig) -> f32 {
+        config.gun(self.active).spread.to_radians() * (1.0 - self.aim(config))
+    }
+
+    /// Where the last bullet went, for someone looking along `look`.
+    pub fn bullet_direction(&self, look: PlayerLook) -> Dir3 {
+        let [right, up] = self.stray.map(|offset| offset as f32 / STRAY_UNITS);
+        Dir3::new(look.rotation() * Vec3::new(right, up, -1.0)).unwrap_or(Dir3::NEG_Z)
+    }
+
     fn start(&mut self, hands: Hands, seconds: f32) {
         self.hands = hands;
         self.busy = ticks(seconds);
@@ -152,6 +183,18 @@ impl Loadout {
             self.hands = Hands::Ready;
         }
         self.trigger_spent &= input.fire;
+        if input.sprinting() {
+            self.lowered = ticks(config.sprint_out);
+        } else {
+            self.lowered = self.lowered.saturating_sub(1);
+        }
+        let full = ticks(config.gun(self.active).aim_time);
+        let steady = !input.sprinting() && matches!(self.hands, Hands::Ready | Hands::Firing);
+        self.aimed = if input.aim && steady {
+            (self.aimed + 1).min(full)
+        } else {
+            self.aimed.min(full).saturating_sub(1)
+        };
 
         // Melee and switching weapons may interrupt a reload, which then has
         // to start over.
@@ -182,6 +225,7 @@ impl Loadout {
             return None;
         }
         if input.fire
+            && self.lowered == 0
             && ammo.magazine > 0
             && (gun.automatic || !self.trigger_spent)
             && let Some(ammo) = self.slot_mut(self.active)
@@ -189,11 +233,34 @@ impl Loadout {
             ammo.magazine -= 1;
             self.trigger_spent = true;
             self.shots = self.shots.wrapping_add(1);
+            self.stray = stray(self.spread(config), self.shots, input);
             self.start(Hands::Firing, gun.fire_interval);
             return Some(AttackKind::Shot(self.active));
         }
         None
     }
+}
+
+/// `Loadout::stray` counts in this fraction of the distance flown.
+const STRAY_UNITS: f32 = 10_000.0;
+
+/// A random point in a circle. The client and the server have to agree on it,
+/// so the only source of chance is what both know: the shot's number and the
+/// exact view direction, which is never the same twice.
+fn stray(spread: f32, shot: u32, input: &PlayerInput) -> [i16; 2] {
+    let mut state = (shot as u64) << 32 ^ (input.yaw.to_bits() as u64) << 16 ^ input.pitch.to_bits() as u64;
+    // SplitMix64.
+    let mut random = || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+    };
+    // The square root spreads the points evenly over the circle.
+    let distance = spread.tan() * random().sqrt() * STRAY_UNITS;
+    let direction = Vec2::from_angle(random() * TAU) * distance;
+    [direction.x as i16, direction.y as i16]
 }
 
 fn ticks(seconds: f32) -> u16 {
@@ -209,6 +276,8 @@ pub struct Attack {
     /// The attacker's eyes.
     pub origin: Vec3,
     pub look: PlayerLook,
+    /// Where the bullet goes, if it is a shot.
+    pub direction: Dir3,
 }
 
 pub struct WeaponsPlugin;
@@ -236,11 +305,13 @@ pub fn use_weapons(
         if let Some(kind) = attack
             && is_authority
         {
+            let look = PlayerLook::sanitized(input.0.yaw, input.0.pitch);
             attacks.write(Attack {
                 player,
                 kind,
                 origin: position.0 + Vec3::Y * life.eye_offset(),
-                look: PlayerLook::sanitized(input.0.yaw, input.0.pitch),
+                look,
+                direction: next.bullet_direction(look),
             });
         }
     }
@@ -433,6 +504,70 @@ mod tests {
         assert_eq!(loadout.step(&melee, &config), Some(AttackKind::Melee));
         assert_eq!(hold(&mut loadout, &config, &melee, config.melee.interval - 0.05), 0);
         assert_eq!(loadout.ammo().magazine, config.pistol.magazine - 1);
+    }
+
+    /// The angle between the view and each bullet of a rifle magazine.
+    fn strays(aim: bool) -> Vec<f32> {
+        let (mut loadout, config) = setup();
+        loadout.rifle = Some(Ammo::full(&config.rifle));
+        loadout.active = WeaponKind::Rifle;
+        let mut input = PlayerInput { aim, yaw: 1.0, pitch: 0.4, ..default() };
+        hold(&mut loadout, &config, &input, 0.5);
+        input.fire = true;
+        let mut strays = Vec::new();
+        while strays.len() < 30 {
+            if loadout.step(&input, &config).is_some() {
+                let look = PlayerLook::sanitized(input.yaw, input.pitch);
+                strays.push(loadout.bullet_direction(look).angle_between(look.rotation() * Vec3::NEG_Z));
+            }
+        }
+        strays
+    }
+
+    #[test]
+    fn only_shots_from_the_hip_stray() {
+        assert!(strays(true).iter().all(|angle| *angle < 1e-3));
+        let hip = strays(false);
+        let spread = WeaponsConfig::embedded().rifle.spread.to_radians();
+        assert!(hip.iter().all(|angle| *angle <= spread + 1e-3), "{hip:?}");
+        // They use the whole circle rather than one spot.
+        assert!(hip.iter().filter(|angle| **angle > spread * 0.7).count() > 5, "{hip:?}");
+        assert!(hip.iter().filter(|angle| **angle < spread * 0.7).count() > 5, "{hip:?}");
+    }
+
+    #[test]
+    fn aiming_takes_a_moment_and_stops_for_other_things() {
+        let (mut loadout, config) = setup();
+        let aim = PlayerInput { aim: true, ..default() };
+        loadout.step(&aim, &config);
+        assert!(loadout.aim(&config) > 0.0 && loadout.aim(&config) < 0.5);
+        hold(&mut loadout, &config, &aim, config.pistol.aim_time);
+        assert_eq!((loadout.aim(&config), loadout.spread(&config)), (1.0, 0.0));
+        // Firing keeps the sights up, sprinting and reloading do not.
+        hold(&mut loadout, &config, &PlayerInput { fire: true, ..aim.clone() }, 0.3);
+        assert_eq!((loadout.aim(&config), loadout.shots), (1.0, 1));
+        let sprint = PlayerInput { sprint: true, forward: 1, ..aim.clone() };
+        hold(&mut loadout, &config, &sprint, 0.5);
+        assert_eq!(loadout.aim(&config), 0.0);
+        hold(&mut loadout, &config, &aim, 0.5);
+        assert_eq!(loadout.aim(&config), 1.0);
+        hold(&mut loadout, &config, &PlayerInput { reload: true, ..aim }, 0.5);
+        assert_eq!((loadout.hands, loadout.aim(&config)), (Hands::Reloading, 0.0));
+    }
+
+    #[test]
+    fn sprinting_players_have_to_stop_to_shoot() {
+        let (mut loadout, config) = setup();
+        let sprint = PlayerInput { sprint: true, forward: 1, ..fire() };
+        assert_eq!(hold(&mut loadout, &config, &sprint, 2.0), 0);
+        assert_eq!(loadout.lowered(&config), 1.0);
+        // The weapon has to come up first.
+        assert_eq!(hold(&mut loadout, &config, &fire(), config.sprint_out - 0.05), 0);
+        assert_eq!(hold(&mut loadout, &config, &fire(), 0.1), 1);
+        // Only actually sprinting counts, not just holding the key.
+        let standing = PlayerInput { sprint: true, ..default() };
+        hold(&mut loadout, &config, &standing, 0.5);
+        assert_eq!(hold(&mut loadout, &config, &PlayerInput { fire: true, ..standing }, 0.1), 1);
     }
 
     #[test]

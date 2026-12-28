@@ -1,5 +1,7 @@
 // Distances in metres, times in seconds. See zombie.ron for zombie health.
 (
+    // How long it takes to bring the weapon up after sprinting.
+    sprint_out: 0.2,
     pistol: (
         automatic: false,
         damage: 26,
@@ -9,6 +11,12 @@
         reserve: 120,
         reload_time: 1.3,
         draw_time: 0.35,
+        // Without aiming, bullets stray up to this many degrees. Aimed shots
+        // go exactly where the sights point.
+        spread: 2.5,
+        // How long it takes to aim, and how much that magnifies.
+        aim_time: 0.15,
+        zoom: 1.25,
     ),
     rifle: (
         automatic: true,
@@ -19,6 +27,9 @@
         reserve: 240,
         reload_time: 2.0,
         draw_time: 0.5,
+        spread: 3.5,
+        aim_time: 0.22,
+        zoom: 1.5,
     ),
     melee: (
         damage: 50,

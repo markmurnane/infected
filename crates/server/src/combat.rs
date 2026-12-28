@@ -95,10 +95,7 @@ fn resolve_attacks(
         let (target, damage) = match attack.kind {
             AttackKind::Shot(weapon) => {
                 let gun = config.gun(weapon);
-                let Ok(direction) = Dir3::new(attack.look.rotation() * Vec3::NEG_Z) else {
-                    continue;
-                };
-                (trace_shot(&space, attack.origin, direction, gun.range, targets).zombie, gun.damage)
+                (trace_shot(&space, attack.origin, attack.direction, gun.range, targets).zombie, gun.damage)
             }
             AttackKind::Melee => (
                 melee_target(&space, attack.origin, attack.look, &config.melee, targets),
@@ -190,6 +187,7 @@ mod tests {
             kind: AttackKind::Shot(WeaponKind::Pistol),
             origin: Vec3::new(0.0, 1.2, 0.0),
             look: PlayerLook::default(),
+            direction: Dir3::NEG_Z,
         });
         world.run_system_cached(resolve_attacks).unwrap();
         let tally = world.get::<Tally>(player).unwrap();

@@ -1,4 +1,5 @@
 use crate::DevOptions;
+use crate::view::Stance;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use lightyear::prelude::client::input::InputSystems;
@@ -24,6 +25,7 @@ struct Presses {
     /// Held down since a click made while the mouse was already captured. The
     /// click that captures it must not fire.
     trigger: bool,
+    aim: bool,
     fire: bool,
     jump: bool,
     reload: bool,
@@ -70,6 +72,7 @@ fn collect_presses(
         presses.fire |= buttons.just_pressed(MouseButton::Left);
         presses.trigger |= buttons.just_pressed(MouseButton::Left);
         presses.trigger &= buttons.pressed(MouseButton::Left);
+        presses.aim = buttons.pressed(MouseButton::Right);
     }
     if let Some(keys) = keys {
         presses.jump |= keys.just_pressed(KeyCode::Space);
@@ -112,13 +115,14 @@ fn write_input(
         input.jump = keys.pressed(KeyCode::Space) || presses.jump;
     }
     input.fire = presses.trigger || presses.fire;
+    input.aim = presses.aim;
     input.reload = presses.reload;
     input.melee = presses.melee;
     input.interact = presses.interact;
     input.interact_held =
         captured.0 && keys.is_some_and(|keys| keys.pressed(KeyCode::KeyF)) || presses.interact;
     input.select = presses.select;
-    *presses = Presses { trigger: presses.trigger, ..default() };
+    *presses = Presses { trigger: presses.trigger, aim: presses.aim, ..default() };
     input.yaw = look.0.yaw;
     input.pitch = look.0.pitch;
     for mut state in &mut states {
@@ -163,13 +167,16 @@ fn capture_mouse(
     }
 }
 
+/// Slower when zoomed in, so that things move across the screen as fast as
+/// without.
 fn mouse_look(
     motion: Res<AccumulatedMouseMotion>,
     captured: Res<MouseCaptured>,
+    stance: Res<Stance>,
     mut look: ResMut<LocalLook>,
 ) {
     if captured.0 && motion.delta != Vec2::ZERO {
-        let turn = motion.delta * RADIANS_PER_PIXEL;
+        let turn = motion.delta * RADIANS_PER_PIXEL / stance.zoom;
         look.0 = PlayerLook::sanitized(look.0.yaw - turn.x, look.0.pitch - turn.y);
     }
 }

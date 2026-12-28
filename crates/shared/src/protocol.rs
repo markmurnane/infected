@@ -10,7 +10,7 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// Identifies incompatible builds: bump it when the protocol changes.
-pub const PROTOCOL_ID: u64 = 5;
+pub const PROTOCOL_ID: u64 = 6;
 
 /// A player character. `slot` is 0..MAX_PLAYERS and picks the colour.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +73,8 @@ pub struct PlayerInput {
     pub sprint: bool,
     pub jump: bool,
     pub fire: bool,
+    /// Look down the sights for as long as this is held.
+    pub aim: bool,
     pub reload: bool,
     pub melee: bool,
     /// Buy what is in reach, or start a new match.
@@ -82,6 +84,13 @@ pub struct PlayerInput {
     pub select: Option<WeaponKind>,
     pub yaw: f32,
     pub pitch: f32,
+}
+
+impl PlayerInput {
+    /// Sprinting only works forwards, and keeps both arms busy.
+    pub fn sprinting(&self) -> bool {
+        self.sprint && self.forward > 0
+    }
 }
 
 impl MapEntities for PlayerInput {

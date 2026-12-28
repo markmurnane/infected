@@ -10,6 +10,7 @@ pub struct PlayerConfig {
     pub walk_speed: f32,
     pub sprint_speed: f32,
     pub crawl_speed: f32,
+    pub aim_speed: f32,
     pub ground_acceleration: f32,
     pub air_acceleration: f32,
     pub jump_speed: f32,
@@ -58,6 +59,7 @@ impl ZombieConfig {
 #[derive(Resource, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WeaponsConfig {
+    pub sprint_out: f32,
     pub pistol: GunConfig,
     pub rifle: GunConfig,
     pub melee: MeleeConfig,
@@ -74,6 +76,9 @@ pub struct GunConfig {
     pub reserve: u16,
     pub reload_time: f32,
     pub draw_time: f32,
+    pub spread: f32,
+    pub aim_time: f32,
+    pub zoom: f32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -108,7 +113,8 @@ mod tests {
     #[test]
     fn embedded_player_config_is_valid() {
         let c = PlayerConfig::embedded();
-        assert!(c.sprint_speed > c.walk_speed && c.walk_speed > 0.0);
+        assert!(c.sprint_speed > c.walk_speed && c.walk_speed > c.aim_speed);
+        assert!(c.aim_speed > c.crawl_speed && c.crawl_speed > 0.0);
         assert!(c.gravity > 0.0 && c.jump_speed > 0.0);
     }
 
@@ -127,6 +133,7 @@ mod tests {
         let c = WeaponsConfig::embedded();
         for gun in [&c.pistol, &c.rifle] {
             assert!(gun.damage > 0 && gun.magazine > 0 && gun.range > 0.0);
+            assert!((0.0..10.0).contains(&gun.spread) && gun.zoom >= 1.0 && gun.aim_time > 0.0);
             // Otherwise switching back and forth would fire faster.
             assert!(gun.draw_time > gun.fire_interval);
         }

@@ -54,6 +54,7 @@ pub fn publish_stats(
     rtt: Option<u128>,
     players: &Query<(&Player, &Transform, &Life, Has<Predicted>)>,
     zombies: &Query<&Transform, With<Zombie>>,
+    stance: &crate::view::Stance,
     me: Option<(&Loadout, &Tally, &Vitals, &Life)>,
     state: Option<&MatchState>,
     prompt: &str,
@@ -74,6 +75,6 @@ pub fn publish_stats(
     });
     let stats_json = json!({ "fps": fps, "rtt": rtt, "players": players, "zombies": zombies, "me": me,
         "prompt": prompt, "round": state.map(|s| s.round), "left": state.map(|s| s.zombies_left), "door": state.map(|s| s.door_open),
-        "over": state.map(|s| s.over) });
+        "over": state.map(|s| s.over), "aim": stance.aim, "run": stance.run, "zoom": stance.zoom });
     stats(&stats_json.to_string());
 }

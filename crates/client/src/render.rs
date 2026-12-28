@@ -7,12 +7,12 @@ use bevy::prelude::*;
 use core::f32::consts::FRAC_PI_2;
 use lightyear::prelude::*;
 use shared::GameLayer;
-use shared::config::ZombieConfig;
+use shared::config::{WeaponsConfig, ZombieConfig};
 use shared::map::{MapBox, STATIONS, StationKind, Surface, ZOMBIE_SPAWNS};
 use shared::movement::{EYE_OFFSET, PLAYER_HEIGHT, PLAYER_RADIUS};
 use shared::protocol::{Player, PlayerLook};
 use shared::survival::Life;
-use shared::weapons::WeaponKind;
+use shared::weapons::{Loadout, WeaponKind};
 use shared::zombie::{Swings, ZOMBIE_HEIGHT, ZOMBIE_RADIUS, Zombie};
 
 pub struct RenderPlugin;
@@ -29,6 +29,7 @@ impl Plugin for RenderPlugin {
                 add_map_meshes,
                 add_remote_bodies,
                 pose_remote_bodies,
+                pose_remote_weapons,
                 show_who_needs_help,
                 add_zombie_bodies,
                 swing_zombie_arms,
@@ -59,6 +60,12 @@ struct Body {
     player: Entity,
 }
 
+/// The weapon of another player.
+#[derive(Component)]
+struct HeldWeapon {
+    player: Entity,
+}
+
 /// Stands above a downed player, visible from afar.
 #[derive(Component)]
 struct Beacon {
@@ -70,7 +77,7 @@ pub fn setup(mut commands: Commands) {
         Camera3d::default(),
         // The default tonemapper needs lookup tables that would grow the download.
         Tonemapping::Reinhard,
-        Projection::Perspective(PerspectiveProjection { fov: 75f32.to_radians(), near: 0.05, ..default() }),
+        Projection::Perspective(PerspectiveProjection { fov: crate::view::FOV, near: 0.05, ..default() }),
         Transform::from_xyz(0.0, 18.0, 16.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((
@@ -144,10 +151,11 @@ fn add_remote_bodies(
                         Transform::from_xyz(0.0, EYE_OFFSET - 0.1, 0.0),
                     ))
                     .with_child((
-                        // The weapon, held where tracers start.
+                        // Posed by `pose_remote_weapons`.
+                        HeldWeapon { player: entity },
                         Mesh3d(meshes.add(Cuboid::new(0.07, 0.09, 0.5))),
                         MeshMaterial3d(materials.add(Color::srgb(0.13, 0.14, 0.16))),
-                        Transform::from_xyz(0.22, -0.12, -0.35),
+                        Transform::default(),
                     ));
                 });
         });
@@ -336,6 +344,22 @@ fn pose_remote_bodies(
                 head.translation = Vec3::Y * (EYE_OFFSET - 0.1) + pitch * Vec3::NEG_Z * 0.18;
             }
         }
+    }
+}
+
+/// Shows whether others are aiming or sprinting.
+fn pose_remote_weapons(
+    config: Res<WeaponsConfig>,
+    loadouts: Query<&Loadout>,
+    mut weapons: Query<(&HeldWeapon, &mut Transform)>,
+) {
+    for (weapon, mut transform) in &mut weapons {
+        let Ok(loadout) = loadouts.get(weapon.player) else { continue };
+        let (aim, run) = (loadout.aim(&config), loadout.lowered(&config));
+        // At rest it is where tracers start.
+        transform.translation = Vec3::new(0.22, -0.12, -0.35).lerp(Vec3::new(0.0, -0.05, -0.45), aim)
+            + Vec3::new(0.0, -0.2, 0.05) * run;
+        transform.rotation = Quat::from_euler(EulerRot::YXZ, 0.7 * run, -0.6 * run, 0.0);
     }
 }
 

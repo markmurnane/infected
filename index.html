@@ -36,7 +36,7 @@
     <label>Room code <input id="room" autocomplete="off" spellcheck="false" required></label>
     <button id="online">Join match</button>
     <button id="solo" type="button" class="plain">Play solo</button>
-    <p id="controls">WASD move, Shift sprint, Space jump, mouse aim and fire, R reload, V melee, F buy or (held) help a teammate up, 1 / 2 or wheel switch weapon, Esc release mouse.</p>
+    <p id="controls">WASD move, Shift sprint, Space jump, left mouse fire, right mouse (held) aim, R reload, V melee, F buy or (held) help a teammate up, 1 / 2 or wheel switch weapon, Esc release mouse.</p>
     <p id="message" role="status">Loading game…</p>
   </form>
 </div>
@@ -115,6 +115,9 @@
     else if (ready) joinOnline();
   });
   $("solo").addEventListener("click", () => ready && playSolo());
+
+  // The right button aims.
+  canvas.addEventListener("contextmenu", event => event.preventDefault());
 
   // Browsers only allow mouse capture from a user gesture.
   canvas.addEventListener("click", () => {

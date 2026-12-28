@@ -301,6 +301,11 @@ fn set_trigger(app: &mut App, down: bool) {
     if down { buttons.press(MouseButton::Left) } else { buttons.release(MouseButton::Left) }
 }
 
+fn set_aim(app: &mut App, on: bool) {
+    let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    if on { buttons.press(MouseButton::Right) } else { buttons.release(MouseButton::Right) }
+}
+
 /// The local player's own component, or on the server the given player's.
 fn of_slot<C: Component + Copy>(app: &mut App, slot: u8) -> C {
     let world = app.world_mut();
@@ -381,6 +386,7 @@ fn laggy_players_hit_what_they_see() {
     put_player(apps[0], me, -6.0, 7.0);
     give_rifle(apps[0], me);
     run_for(apps, Duration::from_millis(500));
+    set_aim(apps[2], true);
     // From here it walks along the far wall towards the bait.
     put::<With<Zombie>>(apps[0], -10.5, -6.8);
     run_for(apps, Duration::from_millis(700));
@@ -681,4 +687,40 @@ fn the_dead_return_after_the_round_and_all_dead_ends_the_match() {
 fn drawn_self(app: &mut App) -> Vec3 {
     let world = app.world_mut();
     world.query_filtered::<&Transform, (With<Player>, With<Predicted>)>().single(world).unwrap().translation
+}
+
+#[test]
+fn sprinting_blocks_fire_and_both_sides_agree_where_bullets_stray() {
+    let (mut server, address) = start_server(0);
+    let mut shooter = online(&address, DevOptions { lag_ms: 80, ..default() });
+    take_controls(&mut shooter);
+    let apps = &mut [&mut server, &mut shooter];
+    run_until(apps, "the shooter exists", |apps| apps.iter_mut().all(|app| player_count(app) == 1));
+    run_for(apps, Duration::from_secs(1));
+    give_rifle(apps[0], 0);
+    run_for(apps, Duration::from_secs(1));
+
+    let press = |app: &mut App, key, on: bool| {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        if on { keys.press(key) } else { keys.release(key) }
+    };
+    press(apps[1], KeyCode::KeyW, true);
+    press(apps[1], KeyCode::ShiftLeft, true);
+    set_trigger(apps[1], true);
+    run_for(apps, Duration::from_millis(700));
+    assert_eq!(of_slot::<Loadout>(apps[1], 0).shots, 0);
+    assert_eq!(of_slot::<Loadout>(apps[0], 0).shots, 0);
+
+    // Still holding the trigger, but no longer sprinting.
+    press(apps[1], KeyCode::ShiftLeft, false);
+    run_until(apps, "shots are fired", |apps| of_slot::<Loadout>(apps[1], 0).shots >= 5);
+    set_trigger(apps[1], false);
+    press(apps[1], KeyCode::KeyW, false);
+    run_for(apps, Duration::from_secs(1));
+    // Equal in every detail, including where the last bullet went.
+    let truth = of_slot::<Loadout>(apps[0], 0);
+    assert!(truth.shots >= 5);
+    assert_eq!(of_slot::<Loadout>(apps[1], 0), truth);
+    let ahead = PlayerLook::default();
+    assert!(truth.bullet_direction(ahead).angle_between(Vec3::NEG_Z) > 1e-3);
 }

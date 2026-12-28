@@ -1,8 +1,9 @@
-//! What fighting looks like: the weapon in view, tracers, impacts and corpses.
+//! What fighting looks like: tracers, impacts and corpses.
 //! Purely cosmetic. Hits shown here are this client's guess; the server decides.
 
 use crate::input::LocalLook;
 use crate::render::{ZombieArt, spawn_zombie_body};
+use crate::view::Stance;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use core::f32::consts::FRAC_PI_2;
@@ -10,28 +11,27 @@ use lightyear::prelude::*;
 use shared::config::WeaponsConfig;
 use shared::protocol::PlayerLook;
 use shared::survival::Life;
-use shared::weapons::{Hands, Loadout, WeaponKind, trace_shot};
+use shared::weapons::{Loadout, trace_shot};
 use shared::zombie::{ZOMBIE_HEIGHT, Zombie};
 
 pub struct EffectsPlugin;
 
 impl Plugin for EffectsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<EffectArt>().init_resource::<ViewKick>();
-        app.add_systems(Startup, spawn_view_weapons.after(crate::render::setup));
-        app.add_systems(Update, (show_attacks, animate_view_weapon, fade, fall_over).chain());
+        app.init_resource::<EffectArt>();
+        app.add_systems(Update, (show_attacks, fade, fall_over).chain());
         app.add_observer(leave_corpse);
     }
 }
 
 #[derive(Resource)]
-struct EffectArt {
-    cube: Handle<Mesh>,
-    tracer: Handle<StandardMaterial>,
+pub struct EffectArt {
+    pub cube: Handle<Mesh>,
+    pub tracer: Handle<StandardMaterial>,
     blood: Handle<StandardMaterial>,
     dust: Handle<StandardMaterial>,
-    metal: Handle<StandardMaterial>,
-    grip: Handle<StandardMaterial>,
+    pub metal: Handle<StandardMaterial>,
+    pub grip: Handle<StandardMaterial>,
 }
 
 impl FromWorld for EffectArt {
@@ -50,7 +50,7 @@ impl FromWorld for EffectArt {
 
 /// Attack counters whose effects were already shown.
 #[derive(Component)]
-struct Shown {
+pub struct Shown {
     shots: u32,
     swings: u32,
 }
@@ -59,7 +59,7 @@ struct Shown {
 #[derive(Component)]
 struct Fade(f32);
 
-fn show_attacks(
+pub fn show_attacks(
     mut commands: Commands,
     art: Res<EffectArt>,
     config: Res<WeaponsConfig>,
@@ -75,7 +75,7 @@ fn show_attacks(
         Option<&mut Shown>,
     )>,
     zombies: Query<(Entity, &Transform), With<Zombie>>,
-    mut view: ResMut<ViewKick>,
+    mut stance: ResMut<Stance>,
 ) {
     for (player, loadout, remote_look, at, life, is_me, shown) in &mut players {
         let now = Shown { shots: loadout.shots, swings: loadout.swings };
@@ -93,24 +93,29 @@ fn show_attacks(
         }
         if is_me {
             if shot {
-                view.recoil = 1.0;
+                stance.recoil = 1.0;
             }
             if swung {
-                view.swing = 1.0;
+                stance.swing = 1.0;
             }
         }
         if !shot {
             continue;
         }
 
-        let aim = if is_me { look.0 } else { *remote_look }.rotation();
+        let look = if is_me { look.0 } else { *remote_look };
+        let aim = look.rotation();
         let eye = at.translation + Vec3::Y * life.eye_offset();
-        let Ok(direction) = Dir3::new(aim * Vec3::NEG_Z) else { continue };
+        let direction = loadout.bullet_direction(look);
         let range = config.gun(loadout.active).range;
         let targets = zombies.iter().map(|(zombie, at)| (zombie, at.translation));
         let impact = trace_shot(&space, eye, direction, range, targets);
         let end = eye + direction * impact.distance;
-        let muzzle = eye + aim * Vec3::new(0.18, -0.14, -0.75);
+        // Anyone else is close enough to the hip.
+        let muzzle = if is_me { stance.muzzle() } else { Stance::default().muzzle() };
+        let muzzle = eye + aim * muzzle;
+        // A big flash in front of the sights would hide the target.
+        let flash = if is_me { 0.07 - 0.045 * stance.aim } else { 0.07 };
 
         let along = end - muzzle;
         if along.length() > 0.5 {
@@ -127,7 +132,7 @@ fn show_attacks(
             Fade(0.04),
             Mesh3d(art.cube.clone()),
             MeshMaterial3d(art.tracer.clone()),
-            Transform::from_translation(muzzle).with_scale(Vec3::splat(0.07)),
+            Transform::from_translation(muzzle).with_scale(Vec3::splat(flash)),
         ));
         if impact.hit {
             let (material, size) = match impact.zombie {
@@ -150,69 +155,6 @@ fn fade(time: Res<Time>, mut commands: Commands, mut effects: Query<(Entity, &mu
         if fade.0 <= 0.0 {
             commands.entity(entity).despawn();
         }
-    }
-}
-
-/// How far the view weapon is from rest; both go from 1 down to 0.
-#[derive(Resource, Default)]
-struct ViewKick {
-    recoil: f32,
-    swing: f32,
-}
-
-#[derive(Component)]
-struct ViewWeapon(WeaponKind);
-
-fn spawn_view_weapons(mut commands: Commands, art: Res<EffectArt>, camera: Single<Entity, With<Camera3d>>) {
-    let part = |material: &Handle<StandardMaterial>, size: Vec3, at: Vec3| {
-        (
-            Mesh3d(art.cube.clone()),
-            MeshMaterial3d(material.clone()),
-            Transform::from_translation(at).with_scale(size),
-        )
-    };
-    commands.entity(*camera).with_children(|camera| {
-        camera
-            .spawn((ViewWeapon(WeaponKind::Pistol), Transform::default(), Visibility::Hidden))
-            .with_children(|pistol| {
-                pistol.spawn(part(&art.metal, Vec3::new(0.045, 0.06, 0.26), Vec3::new(0.0, 0.0, -0.1)));
-                pistol.spawn(part(&art.grip, Vec3::new(0.04, 0.14, 0.06), Vec3::new(0.0, -0.08, 0.0)));
-            });
-        camera
-            .spawn((ViewWeapon(WeaponKind::Rifle), Transform::default(), Visibility::Hidden))
-            .with_children(|rifle| {
-                rifle.spawn(part(&art.metal, Vec3::new(0.05, 0.08, 0.45), Vec3::new(0.0, 0.0, -0.1)));
-                rifle.spawn(part(&art.metal, Vec3::new(0.025, 0.025, 0.3), Vec3::new(0.0, 0.01, -0.45)));
-                rifle.spawn(part(&art.grip, Vec3::new(0.045, 0.1, 0.2), Vec3::new(0.0, -0.04, 0.2)));
-                rifle.spawn(part(&art.grip, Vec3::new(0.035, 0.18, 0.07), Vec3::new(0.0, -0.12, -0.14)));
-            });
-    });
-}
-
-fn animate_view_weapon(
-    time: Res<Time>,
-    mut kick: ResMut<ViewKick>,
-    me: Query<(&Loadout, &Life), With<Predicted>>,
-    mut weapons: Query<(&ViewWeapon, &mut Transform, &mut Visibility)>,
-    mut lowered: Local<f32>,
-) {
-    let Ok((loadout, life)) = me.single() else { return };
-    let dt = time.delta_secs();
-    kick.recoil = (kick.recoil - dt * 9.0).max(0.0);
-    kick.swing = (kick.swing - dt * 3.0).max(0.0);
-    let down = matches!(loadout.hands, Hands::Reloading | Hands::Drawing) as u8 as f32;
-    *lowered += (down - *lowered) * (dt * 14.0).min(1.0);
-    // Out and back again over the course of a swing.
-    let thrust = (kick.swing * core::f32::consts::PI).sin();
-
-    for (weapon, mut transform, mut visibility) in &mut weapons {
-        let in_hand = weapon.0 == loadout.active && *life != Life::Dead;
-        let shown = if in_hand { Visibility::Inherited } else { Visibility::Hidden };
-        visibility.set_if_neq(shown);
-        transform.translation = Vec3::new(0.2 - 0.14 * thrust, -0.19, -0.45)
-            + Vec3::new(0.0, -0.16 * *lowered, 0.05 * kick.recoil - 0.3 * thrust);
-        transform.rotation =
-            Quat::from_euler(EulerRot::YXZ, 0.7 * thrust, 0.12 * kick.recoil - 0.7 * *lowered, 0.5 * thrust);
     }
 }
 

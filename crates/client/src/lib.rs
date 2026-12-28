@@ -9,6 +9,7 @@ pub mod web;
 mod effects;
 mod hud;
 mod render;
+mod view;
 
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::*;
@@ -44,6 +45,7 @@ pub fn run(mode: GameMode, dev: DevOptions) {
         input::MousePlugin,
         render::RenderPlugin,
         effects::EffectsPlugin,
+        view::ViewPlugin,
         hud::HudPlugin,
     ));
     app.run();
