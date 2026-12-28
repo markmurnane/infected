@@ -1,6 +1,7 @@
 use crate::rounds::MatchState;
+use crate::survival::{Life, Vitals};
 use crate::weapons::{Loadout, WeaponKind};
-use crate::zombie::Zombie;
+use crate::zombie::{Swings, Zombie};
 use bevy::curve::{Curve, Ease, FunctionCurve, Interval};
 use bevy::ecs::entity::{EntityMapper, MapEntities};
 use bevy::prelude::*;
@@ -9,7 +10,7 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// Identifies incompatible builds: bump it when the protocol changes.
-pub const PROTOCOL_ID: u64 = 4;
+pub const PROTOCOL_ID: u64 = 5;
 
 /// A player character. `slot` is 0..MAX_PLAYERS and picks the colour.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,8 +75,10 @@ pub struct PlayerInput {
     pub fire: bool,
     pub reload: bool,
     pub melee: bool,
-    /// Buy what is in reach.
+    /// Buy what is in reach, or start a new match.
     pub interact: bool,
+    /// Keep helping a downed player up.
+    pub interact_held: bool,
     pub select: Option<WeaponKind>,
     pub yaw: f32,
     pub pitch: f32,
@@ -96,6 +99,9 @@ impl Plugin for ProtocolPlugin {
         });
         app.component::<Player>().replicate();
         app.component::<Zombie>().replicate();
+        app.component::<Swings>().replicate();
+        app.component::<Vitals>().replicate();
+        app.component::<Life>().replicate().predict();
         app.component::<Tally>().replicate();
         app.component::<MatchState>().replicate();
         app.component::<Loadout>().replicate().predict();

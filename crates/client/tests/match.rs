@@ -10,10 +10,11 @@ use ::server::dedicated::{ServerInfo, ServerOptions, build_app};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use lightyear::prelude::*;
-use shared::config::WeaponsConfig;
+use shared::config::{WeaponsConfig, ZombieConfig};
 use shared::movement::EYE_OFFSET;
 use shared::protocol::{Player, PlayerLook, Tally};
 use shared::rounds::{MatchState, RoundsConfig};
+use shared::survival::{Life, SurvivalConfig, Vitals};
 use shared::weapons::{Loadout, WeaponKind, ray_hits_zombie};
 use shared::zombie::Zombie;
 use std::time::{Duration, Instant};
@@ -45,10 +46,12 @@ fn zombie_limit(max: usize) -> MatchOptions {
     MatchOptions { max_zombies: Some(max), ..default() }
 }
 
-/// Starts rounds soon, and with zombies fast enough to see them move.
+/// Starts rounds soon, and with zombies fast enough to see them move. They are
+/// harmless unless `dangerous`.
 fn hurry(app: &mut App) {
     let mut rounds = app.world_mut().resource_mut::<RoundsConfig>();
     (rounds.first_break, rounds.break_between, rounds.speed) = (0.5, 0.5, 3.0);
+    app.world_mut().resource_mut::<ZombieConfig>().attack.damage = 0.0;
 }
 
 fn start_server(max_zombies: usize) -> (App, String) {
@@ -373,10 +376,11 @@ fn laggy_players_hit_what_they_see() {
         position::<With<Predicted>>(apps[2]).is_some() && !zombies(apps[2]).is_empty()
     });
     let me = my_slot(apps[2]);
+    // The clocks of a new connection need a few seconds to settle.
+    run_for(apps, Duration::from_secs(3));
     put_player(apps[0], me, -6.0, 7.0);
     give_rifle(apps[0], me);
-    // The shooter's view glides to where the server just put them; wait for it.
-    run_for(apps, Duration::from_millis(3000));
+    run_for(apps, Duration::from_millis(500));
     // From here it walks along the far wall towards the bait.
     put::<With<Zombie>>(apps[0], -10.5, -6.8);
     run_for(apps, Duration::from_millis(700));
@@ -528,4 +532,153 @@ fn a_silent_server_is_reported_once() {
     run_for(&mut [&mut client], Duration::from_secs(1));
     assert_eq!(*client.world().resource::<ConnectionStatus>(), reported);
     assert_eq!(player_count(&mut client), 0);
+}
+
+/// Makes every hit on this server take `damage`.
+fn dangerous(server: &mut App, damage: f32) {
+    server.world_mut().resource_mut::<ZombieConfig>().attack.damage = damage;
+}
+
+/// Removes all zombies on the map, as if they had been killed.
+fn remove_zombies(server: &mut App) {
+    let world = server.world_mut();
+    let zombies: Vec<Entity> = world.query_filtered::<Entity, With<Zombie>>().iter(world).collect();
+    zombies.into_iter().for_each(|zombie| {
+        world.despawn(zombie);
+    });
+}
+
+fn set_life(server: &mut App, slot: u8, life: Life, vitals: Vitals) {
+    let world = server.world_mut();
+    let mut players = world.query::<(&Player, &mut Life, &mut Vitals)>();
+    let (_, mut old_life, mut old) = players.iter_mut(world).find(|(p, ..)| p.slot == slot).unwrap();
+    (*old_life, *old) = (life, vitals);
+}
+
+#[test]
+fn solo_ends_when_downed_and_starts_again_on_request() {
+    let game = MatchOptions { start_round: Some(3), ..zombie_limit(4) };
+    let mut app = headless_client(GameMode::Solo, DevOptions { game, ..default() });
+    app.world_mut().resource_mut::<SurvivalConfig>().restart_delay = 0.3;
+    dangerous(&mut app, 34.0);
+    take_controls(&mut app);
+    let apps = &mut [&mut app];
+    run_until(apps, "a zombie hits", |apps| {
+        position::<With<Predicted>>(apps[0]).is_some() && of_slot::<Vitals>(apps[0], 0).health == 66.0
+    });
+    assert_eq!(of_slot::<Life>(apps[0], 0), Life::Up);
+    run_until(apps, "the match is over", |apps| match_state(apps[0]).over);
+    assert_eq!(of_slot::<Life>(apps[0], 0), Life::Dead);
+
+    // Nothing goes on, and the dead cannot act.
+    let (state, before) = (match_state(apps[0]), position::<With<Predicted>>(apps[0]).unwrap());
+    let shots = of_slot::<Loadout>(apps[0], 0).shots;
+    set_trigger(apps[0], true);
+    apps[0].world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyW);
+    run_for(apps, Duration::from_millis(500));
+    set_trigger(apps[0], false);
+    apps[0].world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::KeyW);
+    assert_eq!(match_state(apps[0]), state);
+    assert_eq!(of_slot::<Loadout>(apps[0], 0).shots, shots);
+    assert!(position::<With<Predicted>>(apps[0]).unwrap().distance(before) < 0.1);
+
+    tap(apps[0], KeyCode::KeyF);
+    run_until(apps, "a new match started", |apps| !match_state(apps[0]).over);
+    run_until(apps, "the player is back", |apps| of_slot::<Life>(apps[0], 0) == Life::Up);
+    assert!(zombies(apps[0]).is_empty());
+    assert_eq!(of_slot::<Tally>(apps[0], 0), Tally { points: 500, ..default() });
+    assert_eq!(of_slot::<Vitals>(apps[0], 0).health, 100.0);
+    run_until(apps, "round 3 began", |apps| match_state(apps[0]).round == 3);
+}
+
+#[test]
+fn a_teammate_can_help_a_downed_player_up() {
+    let (mut server, address) = start_server(0);
+    let mut victim = online(&address, DevOptions { lag_ms: 50, ..default() });
+    let mut helper = online(&address, DevOptions { lag_ms: 50, ..default() });
+    take_controls(&mut victim);
+    take_controls(&mut helper);
+    server.world_mut().resource_mut::<SurvivalConfig>().revive_time = 1.0;
+    let apps = &mut [&mut server, &mut victim, &mut helper];
+    run_until(apps, "everyone sees both players", |apps| apps.iter_mut().all(|app| player_count(app) == 2));
+    let (down, up) = (my_slot(apps[1]), my_slot(apps[2]));
+    put_player(apps[0], down, -8.0, 0.0);
+    put_player(apps[0], up, -8.0, 6.0);
+    set_life(apps[0], down, Life::Downed, Vitals { bleed_out: 20.0, ..default() });
+    run_until(apps, "everyone sees who is down", |apps| {
+        apps.iter_mut().all(|app| of_slot::<Life>(app, down) == Life::Downed)
+    });
+    assert!(!match_state(apps[0]).over);
+
+    // Crawling is slow, for the server and in the prediction alike.
+    let press = |app: &mut App, key, on: bool| {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        if on { keys.press(key) } else { keys.release(key) }
+    };
+    run_for(apps, Duration::from_millis(500));
+    let start = position::<With<Predicted>>(apps[1]).unwrap();
+    press(apps[1], KeyCode::KeyW, true);
+    run_for(apps, Duration::from_secs(1));
+    press(apps[1], KeyCode::KeyW, false);
+    let crawled = position::<With<Predicted>>(apps[1]).unwrap().distance(start);
+    assert!((0.5..1.5).contains(&crawled), "crawled {crawled} m in one second");
+
+    // Holding the key does nothing from afar. Up close it takes a while.
+    press(apps[2], KeyCode::KeyF, true);
+    run_for(apps, Duration::from_millis(1300));
+    assert_eq!(of_slot::<Life>(apps[0], down), Life::Downed);
+    let at = of_slot::<avian3d::prelude::Position>(apps[0], down).0;
+    put_player(apps[0], up, at.x + 1.0, at.z);
+    run_until(apps, "the helper sees progress", |apps| of_slot::<Vitals>(apps[2], down).revive > 0.2);
+    run_until(apps, "everyone sees them up", |apps| {
+        apps.iter_mut().all(|app| of_slot::<Life>(app, down) == Life::Up)
+    });
+    assert_eq!(of_slot::<Vitals>(apps[0], down).health, 50.0);
+}
+
+#[test]
+fn the_dead_return_after_the_round_and_all_dead_ends_the_match() {
+    let (mut server, address) = start_server(1);
+    {
+        // One zombie is the whole round.
+        let mut rounds = server.world_mut().resource_mut::<RoundsConfig>();
+        (rounds.zombies, rounds.zombies_per_extra_player) = (1, 0.0);
+    }
+    let mut one = online(&address, DevOptions { lag_ms: 50, ..default() });
+    let mut two = online(&address, DevOptions::default());
+    let apps = &mut [&mut server, &mut one, &mut two];
+    run_until(apps, "round 1 began", |apps| {
+        apps.iter_mut().all(|app| player_count(app) == 2 && match_state(app).round == 1)
+    });
+    let (dead, alive) = (my_slot(apps[1]), my_slot(apps[2]));
+    put_player(apps[0], dead, -5.0, 0.0);
+    set_life(apps[0], dead, Life::Downed, Vitals { bleed_out: 0.2, ..default() });
+    run_until(apps, "everyone sees one dead", |apps| {
+        apps.iter_mut().all(|app| of_slot::<Life>(app, dead) == Life::Dead)
+    });
+    run_for(apps, Duration::from_millis(500));
+
+    run_until(apps, "the zombie is there", |apps| !zombies(apps[0]).is_empty());
+    assert_eq!(of_slot::<Life>(apps[0], dead), Life::Dead);
+    remove_zombies(apps[0]);
+    run_until(apps, "everyone sees them back", |apps| {
+        apps.iter_mut().all(|app| of_slot::<Life>(app, dead) == Life::Up)
+    });
+    // The view jumps back to the start instead of gliding there.
+    run_for(apps, Duration::from_millis(100));
+    let start = shared::map::spawn_point(dead);
+    let seen = drawn_self(apps[1]);
+    assert!(seen.xz().distance(start.xz()) < 0.2, "drawn at {seen} instead of {start}");
+
+    set_life(apps[0], dead, Life::Downed, Vitals { bleed_out: 20.0, ..default() });
+    set_life(apps[0], alive, Life::Downed, Vitals { bleed_out: 20.0, ..default() });
+    run_until(apps, "everyone sees the game over", |apps| {
+        apps.iter_mut().all(|app| match_state(app).over && of_slot::<Life>(app, alive) == Life::Dead)
+    });
+}
+
+/// Where the local player is drawn.
+fn drawn_self(app: &mut App) -> Vec3 {
+    let world = app.world_mut();
+    world.query_filtered::<&Transform, (With<Player>, With<Predicted>)>().single(world).unwrap().translation
 }

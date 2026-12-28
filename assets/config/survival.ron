@@ -1,0 +1,19 @@
+// Staying alive. Times in seconds, distances in metres. What a zombie's hit
+// does is in zombie.ron.
+(
+    health: 100.0,
+    // Health comes back after this long without being hit.
+    regen_delay: 4.0,
+    regen_per_second: 30.0,
+    // After a hit nothing else can hurt the player for this long, so a crowd
+    // does not kill at once.
+    mercy: 0.4,
+    // How long a downed player can wait for help. Pauses during a revive.
+    bleed_out: 30.0,
+    revive_time: 3.0,
+    revive_reach: 1.8,
+    // Health after being revived.
+    revive_health: 50.0,
+    // After a game over, how long until a new match can be started.
+    restart_delay: 2.0,
+)

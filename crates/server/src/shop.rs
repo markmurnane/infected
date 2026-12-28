@@ -7,6 +7,7 @@ use shared::config::WeaponsConfig;
 use shared::protocol::{PlayerInput, PlayerLook, Tally};
 use shared::rounds::MatchState;
 use shared::shop::{EconomyConfig, Goods, offer};
+use shared::survival::{Life, SurvivalConfig, revive_target};
 use shared::weapons::{Loadout, use_weapons};
 
 pub struct ShopPlugin;
@@ -18,14 +19,22 @@ impl Plugin for ShopPlugin {
 }
 
 /// Repeated requests are harmless: whatever was bought is no longer offered.
+/// Next to a downed player the button helps them instead.
 fn sell(
     economy: Res<EconomyConfig>,
     weapons: Res<WeaponsConfig>,
+    survival: Res<SurvivalConfig>,
     mut state: Single<&mut MatchState>,
-    mut players: Query<(&Position, &ActionState<PlayerInput>, &mut Loadout, &mut Tally)>,
+    mut players: Query<(&Position, &ActionState<PlayerInput>, &Life, &mut Loadout, &mut Tally)>,
 ) {
-    for (position, input, mut loadout, mut tally) in &mut players {
-        if !input.0.interact {
+    let downed: Vec<_> = players
+        .iter()
+        .filter(|(_, _, life, ..)| **life == Life::Downed)
+        .map(|(position, ..)| ((), position.0))
+        .collect();
+    for (position, input, life, mut loadout, mut tally) in &mut players {
+        let wants = life.filter(&input.0).interact;
+        if !wants || revive_target(position.0, downed.iter().copied(), &survival).is_some() {
             continue;
         }
         let look = PlayerLook::sanitized(input.0.yaw, input.0.pitch);
@@ -54,13 +63,22 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(EconomyConfig::embedded());
         world.insert_resource(WeaponsConfig::embedded());
+        world.insert_resource(SurvivalConfig::embedded());
         let state = world.spawn(MatchState::default()).id();
         let loadout = Loadout::new(&WeaponsConfig::embedded());
         // Looking towards +X, at the door.
         let input = PlayerInput { interact: true, yaw: -core::f32::consts::FRAC_PI_2, ..Default::default() };
         let players = [-1.0, 1.0].map(|z| {
             let tally = Tally { points, ..Default::default() };
-            world.spawn((Position(Vec3::new(-1.0, 0.9, z)), ActionState(input.clone()), loadout, tally)).id()
+            world
+                .spawn((
+                    Position(Vec3::new(-1.0, 0.9, z)),
+                    ActionState(input.clone()),
+                    Life::Up,
+                    loadout,
+                    tally,
+                ))
+                .id()
         });
         (world, players, state)
     }
@@ -79,6 +97,19 @@ mod tests {
         let mut left = players.map(|player| points(&world, player));
         left.sort();
         assert_eq!(left, [50, 800]);
+    }
+
+    #[test]
+    fn only_players_on_their_feet_buy_and_helping_comes_first() {
+        let (mut world, [one, two], state) = world(800);
+        for (life, at) in [(Life::Downed, 1.0), (Life::Dead, 1.0), (Life::Downed, -0.4)] {
+            // The other one is either too far away to help, or close enough.
+            *world.get_mut::<Life>(one).unwrap() = life;
+            world.get_mut::<Position>(two).unwrap().0.z = at;
+            world.get_mut::<ActionState<PlayerInput>>(two).unwrap().0.interact = at < 0.0;
+            world.run_system_cached(sell).unwrap();
+            assert!(!world.get::<MatchState>(state).unwrap().door_open);
+        }
     }
 
     #[test]

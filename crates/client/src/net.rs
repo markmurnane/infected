@@ -3,6 +3,7 @@
 
 use crate::DevOptions;
 use crate::input::InputPlugin;
+use avian3d::prelude::Position;
 use bevy::prelude::*;
 use core::net::{Ipv4Addr, SocketAddr};
 use core::time::Duration;
@@ -72,7 +73,7 @@ impl Plugin for NetPlugin {
         app.add_observer(setup_predicted_player);
         app.add_observer(on_connected);
         app.add_observer(on_disconnected);
-        app.add_systems(Update, give_up_connecting);
+        app.add_systems(Update, (give_up_connecting, snap_after_teleport));
 
         let link = match &self.mode {
             GameMode::Solo => spawn_solo(app),
@@ -146,6 +147,16 @@ fn setup_predicted_player(
 ) {
     if players.contains(added.entity) {
         commands.entity(added.entity).insert((player_physics(), FrameInterpolate));
+    }
+}
+
+/// Corrections are smoothed out over a moment, which looks wrong when the
+/// server put the player somewhere else entirely.
+fn snap_after_teleport(corrections: Query<(Entity, &VisualCorrection<Position>)>, mut commands: Commands) {
+    for (player, correction) in &corrections {
+        if correction.error.length() > 2.0 {
+            commands.entity(player).remove::<VisualCorrection<Position>>();
+        }
     }
 }
 

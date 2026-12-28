@@ -9,6 +9,7 @@ mod join_http;
 mod nav;
 mod rounds;
 mod shop;
+mod survival;
 mod zombies;
 
 use avian3d::prelude::*;
@@ -17,11 +18,12 @@ use lightyear::prelude::input::native::ActionState;
 use lightyear::prelude::server::*;
 use lightyear::prelude::*;
 use shared::config::WeaponsConfig;
-use shared::movement::{PLAYER_HEIGHT, player_physics};
+use shared::movement::player_physics;
 use shared::protocol::{Player, PlayerInput, PlayerLook, Tally};
+use shared::rounds::MatchState;
 use shared::shop::EconomyConfig;
-use shared::weapons::Loadout;
-use shared::{MAX_PLAYERS, SEND_INTERVAL, map};
+use shared::survival::{Life, SurvivalConfig};
+use shared::{MAX_PLAYERS, SEND_INTERVAL};
 
 #[derive(Default)]
 pub struct GameServerPlugin {
@@ -62,6 +64,7 @@ impl Plugin for GameServerPlugin {
             combat::CombatPlugin,
             rounds::RoundsPlugin,
             shop::ShopPlugin,
+            survival::SurvivalPlugin,
         ));
         app.add_observer(prepare_link);
         app.add_observer(spawn_player);
@@ -84,7 +87,9 @@ fn spawn_player(
     players: Query<&Player>,
     weapons: Res<WeaponsConfig>,
     economy: Res<EconomyConfig>,
+    survival: Res<SurvivalConfig>,
     options: Res<MatchOptions>,
+    state: Query<&MatchState>,
     mut commands: Commands,
 ) {
     let Ok(&RemoteId(peer)) = clients.get(connected.entity) else {
@@ -96,17 +101,13 @@ fn spawn_player(
         return;
     };
     info!("player {} joined ({peer})", slot + 1);
-    let feet = map::spawn_point(slot);
-    commands.spawn((
+    let mut player = commands.spawn((
         Player { slot },
         PlayerLook::default(),
-        Loadout::new(&weapons),
-        Tally { points: options.start_points.unwrap_or(economy.start_points), ..default() },
+        survival::new_life(slot, &weapons, &survival),
+        start_tally(&options, &economy),
         ActionState::<PlayerInput>::default(),
-        // A little above the floor, so the body never starts inside it.
-        Position(feet + Vec3::Y * (PLAYER_HEIGHT / 2.0 + 0.05)),
         Rotation::default(),
-        LinearVelocity::ZERO,
         player_physics(),
         Replicate::to_clients(NetworkTarget::All),
         PredictionTarget::to_clients(NetworkTarget::Single(peer)),
@@ -114,6 +115,14 @@ fn spawn_player(
         // Despawns the player when its client disconnects.
         ControlledBy { owner: connected.entity, lifetime: default() },
     ));
+    // Too late for this match: wait with the others for the next one.
+    if state.iter().any(|state| state.over) {
+        player.insert(Life::Dead);
+    }
+}
+
+fn start_tally(options: &MatchOptions, economy: &EconomyConfig) -> Tally {
+    Tally { points: options.start_points.unwrap_or(economy.start_points), ..default() }
 }
 
 #[cfg(test)]

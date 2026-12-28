@@ -2,6 +2,7 @@
 // time, because prediction only works if both sides use identical values.
 (
     walk_speed: 4.5,          // m/s
+    crawl_speed: 1.0,         // m/s, while downed
     sprint_speed: 7.0,        // m/s
     ground_acceleration: 60.0, // m/s^2
     air_acceleration: 15.0,   // m/s^2

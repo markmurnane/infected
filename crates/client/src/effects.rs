@@ -8,8 +8,8 @@ use bevy::prelude::*;
 use core::f32::consts::FRAC_PI_2;
 use lightyear::prelude::*;
 use shared::config::WeaponsConfig;
-use shared::movement::EYE_OFFSET;
 use shared::protocol::PlayerLook;
+use shared::survival::Life;
 use shared::weapons::{Hands, Loadout, WeaponKind, trace_shot};
 use shared::zombie::{ZOMBIE_HEIGHT, Zombie};
 
@@ -65,11 +65,19 @@ fn show_attacks(
     config: Res<WeaponsConfig>,
     look: Res<LocalLook>,
     space: SpatialQuery,
-    mut players: Query<(Entity, &Loadout, &PlayerLook, &Transform, Has<Predicted>, Option<&mut Shown>)>,
+    mut players: Query<(
+        Entity,
+        &Loadout,
+        &PlayerLook,
+        &Transform,
+        &Life,
+        Has<Predicted>,
+        Option<&mut Shown>,
+    )>,
     zombies: Query<(Entity, &Transform), With<Zombie>>,
     mut view: ResMut<ViewKick>,
 ) {
-    for (player, loadout, remote_look, at, is_me, shown) in &mut players {
+    for (player, loadout, remote_look, at, life, is_me, shown) in &mut players {
         let now = Shown { shots: loadout.shots, swings: loadout.swings };
         let Some(mut shown) = shown else {
             // Someone who joined earlier may have fired already.
@@ -96,7 +104,7 @@ fn show_attacks(
         }
 
         let aim = if is_me { look.0 } else { *remote_look }.rotation();
-        let eye = at.translation + Vec3::Y * EYE_OFFSET;
+        let eye = at.translation + Vec3::Y * life.eye_offset();
         let Ok(direction) = Dir3::new(aim * Vec3::NEG_Z) else { continue };
         let range = config.gun(loadout.active).range;
         let targets = zombies.iter().map(|(zombie, at)| (zombie, at.translation));
@@ -184,11 +192,11 @@ fn spawn_view_weapons(mut commands: Commands, art: Res<EffectArt>, camera: Singl
 fn animate_view_weapon(
     time: Res<Time>,
     mut kick: ResMut<ViewKick>,
-    me: Query<&Loadout, With<Predicted>>,
+    me: Query<(&Loadout, &Life), With<Predicted>>,
     mut weapons: Query<(&ViewWeapon, &mut Transform, &mut Visibility)>,
     mut lowered: Local<f32>,
 ) {
-    let Ok(loadout) = me.single() else { return };
+    let Ok((loadout, life)) = me.single() else { return };
     let dt = time.delta_secs();
     kick.recoil = (kick.recoil - dt * 9.0).max(0.0);
     kick.swing = (kick.swing - dt * 3.0).max(0.0);
@@ -198,7 +206,8 @@ fn animate_view_weapon(
     let thrust = (kick.swing * core::f32::consts::PI).sin();
 
     for (weapon, mut transform, mut visibility) in &mut weapons {
-        let shown = if weapon.0 == loadout.active { Visibility::Inherited } else { Visibility::Hidden };
+        let in_hand = weapon.0 == loadout.active && *life != Life::Dead;
+        let shown = if in_hand { Visibility::Inherited } else { Visibility::Hidden };
         visibility.set_if_neq(shown);
         transform.translation = Vec3::new(0.2 - 0.14 * thrust, -0.19, -0.45)
             + Vec3::new(0.0, -0.16 * *lowered, 0.05 * kick.recoil - 0.3 * thrust);

@@ -104,7 +104,7 @@ fn write_input(
     if dev.bot {
         look.0 = PlayerLook::sanitized(look.0.yaw + time.delta_secs(), 0.0);
         input.forward = 1;
-    } else if let Some(keys) = keys.filter(|_| captured.0) {
+    } else if let Some(keys) = keys.as_ref().filter(|_| captured.0) {
         let axis = |plus, minus| keys.pressed(plus) as i8 - keys.pressed(minus) as i8;
         input.forward = axis(KeyCode::KeyW, KeyCode::KeyS);
         input.right = axis(KeyCode::KeyD, KeyCode::KeyA);
@@ -115,6 +115,8 @@ fn write_input(
     input.reload = presses.reload;
     input.melee = presses.melee;
     input.interact = presses.interact;
+    input.interact_held =
+        captured.0 && keys.is_some_and(|keys| keys.pressed(KeyCode::KeyF)) || presses.interact;
     input.select = presses.select;
     *presses = Presses { trigger: presses.trigger, ..default() };
     input.yaw = look.0.yaw;

@@ -4,6 +4,7 @@
 use crate::GameLayer;
 use crate::config::PlayerConfig;
 use crate::protocol::{Player, PlayerInput, PlayerLook};
+use crate::survival::Life;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use lightyear::prelude::input::native::ActionState;
@@ -11,7 +12,7 @@ use lightyear::prelude::*;
 
 pub const PLAYER_RADIUS: f32 = 0.35;
 pub const PLAYER_HEIGHT: f32 = 1.8;
-/// Eye height above the body centre.
+/// Eye height above the body centre of someone standing.
 pub const EYE_OFFSET: f32 = 0.7;
 
 const GROUND_PROBE: f32 = 0.05;
@@ -42,16 +43,22 @@ pub fn wish_direction(input: &PlayerInput) -> Vec3 {
     Quat::from_rotation_y(yaw) * local.normalize_or_zero()
 }
 
-/// New velocity after one tick, before collisions.
+/// New velocity after one tick, before collisions. `input` must be what is
+/// left of it after [`Life::filter`].
 pub fn next_velocity(
     velocity: Vec3,
     input: &PlayerInput,
+    life: Life,
     grounded: bool,
     config: &PlayerConfig,
     dt: f32,
 ) -> Vec3 {
     // Sprinting only works forwards.
-    let speed = if input.sprint && input.forward > 0 { config.sprint_speed } else { config.walk_speed };
+    let speed = match life {
+        Life::Downed => config.crawl_speed,
+        _ if input.sprint && input.forward > 0 => config.sprint_speed,
+        _ => config.walk_speed,
+    };
     let acceleration = if grounded { config.ground_acceleration } else { config.air_acceleration };
     let horizontal =
         Vec3::new(velocity.x, 0.0, velocity.z).move_towards(wish_direction(input) * speed, acceleration * dt);
@@ -79,6 +86,7 @@ struct Move {
     position: Vec3,
     velocity: Vec3,
     input: PlayerInput,
+    life: Life,
     collider: Collider,
 }
 
@@ -88,7 +96,7 @@ pub fn move_players(
     // `MoveAndSlide` reads the position of every collider, players included, so
     // it cannot be borrowed while players are being written.
     mut params: ParamSet<(
-        Query<(Entity, &Position, &LinearVelocity, &ActionState<PlayerInput>, &Collider), Simulated>,
+        Query<(Entity, &Position, &LinearVelocity, &ActionState<PlayerInput>, &Life, &Collider), Simulated>,
         MoveAndSlide,
         Query<(&mut Position, &mut LinearVelocity, Option<&mut PlayerLook>, Has<Replicate>), Simulated>,
     )>,
@@ -96,11 +104,12 @@ pub fn move_players(
     let mut moves: Vec<Move> = params
         .p0()
         .iter()
-        .map(|(player, position, velocity, input, collider)| Move {
+        .map(|(player, position, velocity, input, life, collider)| Move {
             player,
             position: position.0,
             velocity: velocity.0,
-            input: input.0.clone(),
+            input: life.filter(&input.0),
+            life: *life,
             collider: collider.clone(),
         })
         .collect();
@@ -139,7 +148,7 @@ fn simulate(m: &mut Move, mover: &MoveAndSlide, config: &PlayerConfig, time: &Ti
             )
             .is_some_and(|hit| hit.normal1.y.abs() >= MIN_GROUND_NORMAL_Y);
 
-    let wanted = next_velocity(m.velocity, &m.input, grounded, config, time.delta_secs());
+    let wanted = next_velocity(m.velocity, &m.input, m.life, grounded, config, time.delta_secs());
     let moved = mover.move_and_slide(
         &m.collider,
         m.position,
@@ -162,7 +171,7 @@ mod tests {
 
     fn run(input: &PlayerInput, ticks: usize) -> Vec3 {
         let config = PlayerConfig::embedded();
-        (0..ticks).fold(Vec3::ZERO, |v, _| next_velocity(v, input, true, &config, DT))
+        (0..ticks).fold(Vec3::ZERO, |v, _| next_velocity(v, input, Life::Up, true, &config, DT))
     }
 
     #[test]
@@ -170,6 +179,8 @@ mod tests {
         let c = PlayerConfig::embedded();
         let walk = PlayerInput { forward: 1, ..default() };
         let sprint = PlayerInput { sprint: true, ..walk.clone() };
+        let downed = next_velocity(Vec3::ZERO, &walk, Life::Downed, true, &c, 1.0);
+        assert!((downed.length() - c.crawl_speed).abs() < 1e-3);
         let backwards = PlayerInput { forward: -1, sprint: true, ..default() };
         assert!((run(&walk, 64).length() - c.walk_speed).abs() < 1e-3);
         assert!((run(&sprint, 64).length() - c.sprint_speed).abs() < 1e-3);
@@ -196,8 +207,8 @@ mod tests {
     fn jump_needs_ground_and_gravity_pulls_down() {
         let c = PlayerConfig::embedded();
         let jump = PlayerInput { jump: true, ..default() };
-        assert_eq!(next_velocity(Vec3::ZERO, &jump, true, &c, DT).y, c.jump_speed);
-        assert!(next_velocity(Vec3::ZERO, &jump, false, &c, DT).y < 0.0);
+        assert_eq!(next_velocity(Vec3::ZERO, &jump, Life::Up, true, &c, DT).y, c.jump_speed);
+        assert!(next_velocity(Vec3::ZERO, &jump, Life::Up, false, &c, DT).y < 0.0);
     }
 
     #[test]

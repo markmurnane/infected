@@ -8,3 +8,7 @@ pub const ZOMBIE_HEIGHT: f32 = 1.8;
 
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Zombie;
+
+/// Attacks so far. Clients show one whenever this goes up.
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Swings(pub u8);

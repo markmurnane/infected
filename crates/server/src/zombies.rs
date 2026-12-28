@@ -5,6 +5,7 @@ use crate::MatchOptions;
 use crate::combat::{Health, Trail};
 use crate::nav::NavMap;
 use crate::rounds::{RoundClock, nav_for};
+use crate::survival::Claws;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use core::f32::consts::{PI, TAU};
@@ -16,7 +17,8 @@ use shared::config::ZombieConfig;
 use shared::map::ZOMBIE_SPAWNS;
 use shared::protocol::Player;
 use shared::rounds::{MatchState, RoundsConfig};
-use shared::zombie::{ZOMBIE_HEIGHT, ZOMBIE_RADIUS, Zombie};
+use shared::survival::Life;
+use shared::zombie::{Swings, ZOMBIE_HEIGHT, ZOMBIE_RADIUS, Zombie};
 
 /// Everything that moves zombies.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
@@ -90,7 +92,7 @@ fn spawn_zombies(
     nav: Res<NavMap>,
     mut clock: ResMut<RoundClock>,
     mut spawner: ResMut<Spawner>,
-    players: Query<&Position, With<Player>>,
+    players: Query<(&Position, &Life), With<Player>>,
     zombies: Query<&Position, With<Zombie>>,
     mut commands: Commands,
 ) {
@@ -98,7 +100,7 @@ fn spawn_zombies(
     if spawner.wait > 0.0 || clock.to_spawn == 0 || zombies.iter().len() >= spawner.limit {
         return;
     }
-    let players: Vec<Vec2> = players.iter().map(|p| p.xz()).collect();
+    let players = standing(&players);
     let zombies: Vec<Vec2> = zombies.iter().map(|p| p.xz()).collect();
     // With every point taken, this tries again next tick.
     let Some(at) = choose_spawn(&players, &zombies, &nav, config.min_spawn_distance, &mut spawner.rng) else {
@@ -111,6 +113,7 @@ fn spawn_zombies(
         zombie(at, rounds.zombie_speed(state.round) * (1.0 + variation)),
         Health(rounds.zombie_health(state.round)),
         Trail::default(),
+        (Claws::default(), Swings::default()),
         Replicate::to_clients(NetworkTarget::All),
         InterpolationTarget::to_clients(NetworkTarget::All),
     ));
@@ -138,25 +141,32 @@ fn choose_spawn(
     far.or_else(|| usable.iter().copied().max_by(|a, b| gap(a).total_cmp(&gap(b))))
 }
 
-/// Sends each zombie after the player it can reach soonest.
+/// Where the players are that zombies care about.
+fn standing<F: bevy::ecs::query::QueryFilter>(players: &Query<(&Position, &Life), F>) -> Vec<Vec2> {
+    players.iter().filter(|(_, life)| **life == Life::Up).map(|(at, _)| at.xz()).collect()
+}
+
+/// Sends each zombie after the standing player it can reach soonest.
 fn choose_routes(
     time: Res<Time>,
     config: Res<ZombieConfig>,
     nav: Res<NavMap>,
-    players: Query<(Entity, &Position), With<Player>>,
+    players: Query<(Entity, &Position, &Life), With<Player>>,
     mut zombies: Query<(&Position, &mut Brain)>,
 ) {
     let mut reachable: Option<Vec<(Entity, Vec2)>> = None;
     for (position, mut brain) in &mut zombies {
         brain.repath_in -= time.delta_secs();
-        let target_left = brain.target.is_some_and(|target| !players.contains(target));
-        if brain.repath_in > 0.0 && !target_left {
+        let standing = |(.., life): (Entity, &Position, &Life)| *life == Life::Up;
+        let target_gone = brain.target.is_some_and(|target| !players.get(target).is_ok_and(standing));
+        if brain.repath_in > 0.0 && !target_gone {
             continue;
         }
         brain.repath_in = config.repath_interval;
         let nearest = reachable
             .get_or_insert_with(|| {
-                players.iter().filter_map(|(e, p)| Some((e, nav.closest(p.xz())?))).collect()
+                let players = players.iter().filter(|player| standing(*player));
+                players.filter_map(|(e, p, _)| Some((e, nav.closest(p.xz())?))).collect()
             })
             .iter()
             .filter_map(|&(player, at)| Some((player, nav.route(position.xz(), at)?)))
@@ -179,7 +189,7 @@ fn walk(
     time: Res<Time>,
     config: Res<ZombieConfig>,
     nav: Res<NavMap>,
-    players: Query<&Position, (With<Player>, Without<Brain>)>,
+    players: Query<(&Position, &Life), (With<Player>, Without<Brain>)>,
     mut zombies: Query<(&mut Brain, &mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity)>,
 ) {
     let dt = time.delta_secs();
@@ -189,14 +199,14 @@ fn walk(
     let mut facing = Vec::new();
     let mut next = Vec::new();
     for (mut brain, position, ..) in &mut zombies {
-        let target = brain.target.and_then(|target| players.get(target).ok()).map(|p| p.xz());
+        let target = brain.target.and_then(|target| players.get(target).ok()).map(|(p, _)| p.xz());
         let from = position.xz();
         let (to, direction) = step(from, target, &mut brain, config.stop_distance, dt);
         next.push(to);
         facing.push(direction);
     }
 
-    let players: Vec<Vec2> = players.iter().map(|p| p.xz()).collect();
+    let players = standing(&players);
     push_apart(&mut next, &players, config.stop_distance);
 
     for (((mut brain, mut position, mut rotation, mut velocity, mut spin), to), direction) in
@@ -307,7 +317,7 @@ mod tests {
         world.insert_resource(nav_for(true));
         let players = players
             .iter()
-            .map(|at| world.spawn((Player { slot: 0 }, Position(on_ground(*at)))).id())
+            .map(|at| world.spawn((Player { slot: 0 }, Life::Up, Position(on_ground(*at)))).id())
             .collect();
         for at in zombies {
             world.spawn((zombie(*at, 3.0), LinearVelocity::ZERO, AngularVelocity::ZERO));
@@ -315,6 +325,22 @@ mod tests {
         let mut schedule = Schedule::default();
         schedule.add_systems((choose_routes, walk).chain());
         (world, schedule, players)
+    }
+
+    #[test]
+    fn only_standing_players_are_chased() {
+        let (near, far) = (Vec2::new(-8.0, 0.0), Vec2::new(-14.0, 6.0));
+        let (mut world, mut schedule, players) = world(&[near, far], &[Vec2::new(-6.0, 0.0)]);
+        run(&mut world, &mut schedule, 2.0);
+        assert!(positions(&mut world)[0].distance(near) < 1.2);
+        *world.get_mut::<Life>(players[0]).unwrap() = Life::Downed;
+        run(&mut world, &mut schedule, 5.0);
+        assert!(positions(&mut world)[0].distance(far) < 1.2);
+        // With nobody left to chase, it stays where it is.
+        *world.get_mut::<Life>(players[1]).unwrap() = Life::Dead;
+        let before = positions(&mut world)[0];
+        run(&mut world, &mut schedule, 1.0);
+        assert_eq!(positions(&mut world)[0], before);
     }
 
     /// Runs for `seconds`, checking every tick that nobody leaves the navmesh.

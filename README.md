@@ -3,9 +3,11 @@
 A first-person, round-based co-op zombie survival game for the browser, written
 in Rust. Bevy 0.20, avian3d 0.8, lightyear 0.31.
 
-**Status: milestone 4.** Up to four players fight rounds of ever more, tougher and
+**Status: milestone 5, the complete core loop.** Up to four players fight rounds of ever more, tougher and
 faster zombies, and spend the points they earn on a rifle, ammo and the door to
-the second room. Zombies don't attack yet, so nobody can lose.
+the second room. Zombies hurt players, health comes back after a few seconds
+without a hit, and teammates can help each other up. The match ends when nobody is
+left standing.
 
 ## Run it
 
@@ -28,8 +30,8 @@ cargo run -p client -- --server 127.0.0.1:5577 --room TEST
 ```
 
 Controls: click to capture the mouse, then WASD to move, Shift to sprint, Space to
-jump, left button to fire, R to reload, V for melee, F to buy, 1 / 2 or the wheel
-to switch weapon, Esc to release the mouse.
+jump, left button to fire, R to reload, V for melee, F to buy or (held) to help a
+teammate up, 1 / 2 or the wheel to switch weapon, Esc to release the mouse.
 
 ## Test it
 
@@ -52,7 +54,8 @@ To test a later part of the game, start the server with any of:
 | `--zombies N` | At most N zombies alive at once, up to the usual 24. With 0, rounds never end |
 
 In solo play they work the same natively, and in the browser as `round=N&points=N`.
-A match starts over once everyone has left.
+A match starts over once everyone has left, or when someone presses F after a
+game over.
 
 ## Layout
 
@@ -78,7 +81,8 @@ second room. All ground is flat: zombies cannot climb onto crates.
 | `rounds.ron` | Breaks, and how many zombies each round has, their health and speed |
 | `economy.ron` | Points for hits and kills, and all prices |
 | `weapons.ron` | Damage, fire rate, ammo, reload times, melee |
-| `zombie.ron` | Zombie behaviour, spawn rate and the limit of 24 at once |
+| `zombie.ron` | Zombie behaviour, attack, spawn rate and the limit of 24 at once |
+| `survival.ron` | Health, regeneration, bleeding out, revives |
 | `player.ron` | Movement |
 
 They are in `assets/config` and compiled in, so changes need a rebuild. Wall
@@ -92,6 +96,14 @@ was hit. Players see zombies slightly in the past, so the server keeps each
 zombie's last half second of positions and judges a shot by where the shooter saw
 them (`crates/server/src/combat.rs`). Tracers and impacts are the client's guess;
 the crosshair flashes yellow (hit) or red (kill) once the server confirms.
+
+## Staying alive
+
+Hits, healing and revives are decided by the server (`crates/server/src/survival.rs`).
+At 0 health a player is downed: they can crawl and shoot, and a teammate can help
+them up by holding F next to them. Without help they die, watch a teammate, and
+return with a pistol and their points when the round is over. Once nobody is on
+their feet the match is over, so a solo player who goes down has lost.
 
 ## How joining works
 

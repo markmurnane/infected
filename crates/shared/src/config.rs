@@ -9,6 +9,7 @@ use serde::Deserialize;
 pub struct PlayerConfig {
     pub walk_speed: f32,
     pub sprint_speed: f32,
+    pub crawl_speed: f32,
     pub ground_acceleration: f32,
     pub air_acceleration: f32,
     pub jump_speed: f32,
@@ -30,10 +31,20 @@ pub struct ZombieConfig {
     pub speed_variation: f32,
     pub turn_speed: f32,
     pub stop_distance: f32,
+    pub attack: AttackConfig,
     pub repath_interval: f32,
     pub max_active: usize,
     pub spawn_interval: f32,
     pub min_spawn_distance: f32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AttackConfig {
+    pub damage: f32,
+    pub reach: f32,
+    pub windup: f32,
+    pub interval: f32,
 }
 
 impl ZombieConfig {
@@ -106,6 +117,8 @@ mod tests {
         let c = ZombieConfig::embedded();
         assert!((0.0..1.0).contains(&c.speed_variation));
         assert!(c.stop_distance > PLAYER_RADIUS + ZOMBIE_RADIUS);
+        assert!(c.attack.reach > c.stop_distance);
+        assert!(c.attack.windup < c.attack.interval);
         assert_eq!(c.max_active, 24);
     }
 

@@ -8,6 +8,7 @@ use serde_json::json;
 use shared::join::JoinTicket;
 use shared::protocol::{Player, Tally};
 use shared::rounds::MatchState;
+use shared::survival::{Life, Vitals};
 use shared::weapons::Loadout;
 use shared::zombie::Zombie;
 use wasm_bindgen::prelude::*;
@@ -51,27 +52,28 @@ pub fn report_status(status: Res<ConnectionStatus>) {
 pub fn publish_stats(
     fps: f64,
     rtt: Option<u128>,
-    players: &Query<(&Player, &Transform, Has<Predicted>)>,
+    players: &Query<(&Player, &Transform, &Life, Has<Predicted>)>,
     zombies: &Query<&Transform, With<Zombie>>,
-    me: Option<(&Loadout, &Tally)>,
+    me: Option<(&Loadout, &Tally, &Vitals, &Life)>,
     state: Option<&MatchState>,
     prompt: &str,
 ) {
     let players: Vec<_> = players
         .iter()
-        .map(|(player, at, me)| json!({ "slot": player.slot, "me": me, "pos": at.translation.to_array() }))
+        .map(|(player, at, life, me)| json!({ "slot": player.slot, "me": me, "life": format!("{life:?}"), "pos": at.translation.to_array() }))
         .collect();
     let zombies: Vec<_> = zombies.iter().map(|at| at.translation.to_array()).collect();
     let rtt = rtt.map(|ms| ms as u64);
-    let me = me.map(|(loadout, tally)| {
+    let me = me.map(|(loadout, tally, vitals, life)| {
         json!({
             "weapon": format!("{:?}", loadout.active), "hands": format!("{:?}", loadout.hands),
             "magazine": loadout.ammo().magazine, "reserve": loadout.ammo().reserve,
             "shots": loadout.shots, "swings": loadout.swings, "hits": tally.hits, "kills": tally.kills,
-            "points": tally.points,
+            "points": tally.points, "health": vitals.health, "life": format!("{life:?}"),
         })
     });
     let stats_json = json!({ "fps": fps, "rtt": rtt, "players": players, "zombies": zombies, "me": me,
-        "prompt": prompt, "round": state.map(|s| s.round), "left": state.map(|s| s.zombies_left), "door": state.map(|s| s.door_open) });
+        "prompt": prompt, "round": state.map(|s| s.round), "left": state.map(|s| s.zombies_left), "door": state.map(|s| s.door_open),
+        "over": state.map(|s| s.over) });
     stats(&stats_json.to_string());
 }

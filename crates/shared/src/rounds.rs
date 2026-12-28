@@ -14,6 +14,8 @@ pub struct MatchState {
     /// Zombies still to kill in this round. 0 during a break.
     pub zombies_left: u32,
     pub door_open: bool,
+    /// Everyone is dead. The rest stays as it was, to look back at.
+    pub over: bool,
 }
 
 #[derive(Resource, Deserialize, Clone, Debug)]

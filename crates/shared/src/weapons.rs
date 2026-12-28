@@ -3,8 +3,9 @@
 //! responds instantly. Only the server decides what was hit.
 
 use crate::config::{GunConfig, MeleeConfig, WeaponsConfig};
-use crate::movement::{EYE_OFFSET, Simulated, move_players};
+use crate::movement::{Simulated, move_players};
 use crate::protocol::{PlayerInput, PlayerLook};
+use crate::survival::Life;
 use crate::zombie::{ZOMBIE_HEIGHT, ZOMBIE_RADIUS};
 use crate::{GameLayer, TICK_RATE};
 use avian3d::prelude::*;
@@ -223,14 +224,14 @@ impl Plugin for WeaponsPlugin {
 pub fn use_weapons(
     config: Res<WeaponsConfig>,
     mut players: Query<
-        (Entity, &Position, &ActionState<PlayerInput>, &mut Loadout, Has<Replicate>),
+        (Entity, &Position, &ActionState<PlayerInput>, &Life, &mut Loadout, Has<Replicate>),
         Simulated,
     >,
     mut attacks: MessageWriter<Attack>,
 ) {
-    for (player, position, input, mut loadout, is_authority) in &mut players {
+    for (player, position, input, life, mut loadout, is_authority) in &mut players {
         let mut next = *loadout;
-        let attack = next.step(&input.0, &config);
+        let attack = next.step(&life.filter(&input.0), &config);
         loadout.set_if_neq(next);
         if let Some(kind) = attack
             && is_authority
@@ -238,7 +239,7 @@ pub fn use_weapons(
             attacks.write(Attack {
                 player,
                 kind,
-                origin: position.0 + Vec3::Y * EYE_OFFSET,
+                origin: position.0 + Vec3::Y * life.eye_offset(),
                 look: PlayerLook::sanitized(input.0.yaw, input.0.pitch),
             });
         }
@@ -279,6 +280,12 @@ fn distance_to_wall(space: &SpatialQuery, origin: Vec3, direction: Dir3, range: 
     space.cast_ray(origin, direction, range, true, &walls).map(|hit| hit.distance)
 }
 
+/// Whether nothing solid is between two points.
+pub fn clear_line(space: &SpatialQuery, from: Vec3, to: Vec3) -> bool {
+    let to = to - from;
+    Dir3::new(to).is_ok_and(|dir| distance_to_wall(space, from, dir, to.length()).is_none())
+}
+
 /// The closest zombie within reach of a melee swing and not behind a wall.
 pub fn melee_target<T>(
     space: &SpatialQuery,
@@ -290,10 +297,7 @@ pub fn melee_target<T>(
     zombies
         .into_iter()
         .filter_map(|(zombie, at)| Some((zombie, at, melee_reach(origin, look, config, at)?)))
-        .filter(|(_, at, _)| {
-            let to = *at - origin;
-            Dir3::new(to).is_ok_and(|dir| distance_to_wall(space, origin, dir, to.length()).is_none())
-        })
+        .filter(|(_, at, _)| clear_line(space, origin, *at))
         .min_by(|(.., a), (.., b)| a.total_cmp(b))
         .map(|(zombie, ..)| zombie)
 }

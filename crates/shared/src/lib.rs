@@ -8,6 +8,7 @@ pub mod movement;
 pub mod protocol;
 pub mod rounds;
 pub mod shop;
+pub mod survival;
 pub mod weapons;
 pub mod zombie;
 
@@ -60,6 +61,7 @@ impl Plugin for SharedPlugin {
         app.insert_resource(Gravity(Vec3::ZERO));
         app.insert_resource(config::PlayerConfig::embedded());
         app.insert_resource(shop::EconomyConfig::embedded());
+        app.insert_resource(survival::SurvivalConfig::embedded());
         app.add_plugins((map::MapPlugin, movement::MovementPlugin, weapons::WeaponsPlugin));
     }
 }
