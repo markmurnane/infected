@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = ["crates/shared", "crates/server", "crates/client"]
+# `cargo run` with no -p starts the dedicated server.
+default-members = ["crates/server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+publish = false
+
+[workspace.dependencies]
+shared = { path = "crates/shared" }
+server = { path = "crates/server", default-features = false }
+
+bevy = { version = "0.20.1", default-features = false, features = ["std", "async_executor", "bevy_curve", "bevy_log", "bevy_state"] }
+avian3d = { version = "0.8", default-features = false, features = ["3d", "parry-f32", "serialize"] }
+lightyear = { version = "=0.31.0", default-features = false, features = [
+    "std", "replication", "prediction", "interpolation", "netcode", "webtransport", "input_native", "avian3d", "frame_interpolation",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ron = "0.12"
+
+# lightyear -> governor 0.10.4 does not compile against wasm-bindgen 0.2.131.
+# These four crates pin each other exactly, so they have to move together.
+wasm-bindgen = "=0.2.130"
+js-sys = "=0.3.107"
+web-sys = "=0.3.107"
+wasm-bindgen-futures = "=0.4.80"
+
+# Both are normal for Bevy systems and queries.
+[workspace.lints.clippy]
+type_complexity = "allow"
+too_many_arguments = "allow"
+
+# Dependencies are optimised even in dev: unoptimised physics is unplayable.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+# Used by `trunk build --release`: optimised for download size.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+# "fat" LTO took over 9 minutes per build here; thin is parallel.
+lto = "thin"
+codegen-units = 16
+# wasm-opt strips debug info; stripping here would hide the target features from it.
+strip = false
+panic = "abort"

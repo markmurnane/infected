@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Infected</title>
+<link rel="icon" href="data:,">
+<link data-trunk rel="rust" href="crates/client/Cargo.toml" data-bin="infected"
+      data-cargo-profile-release="wasm-release" data-wasm-opt="s"
+      data-wasm-opt-params="--all-features --strip-debug">
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0f14; color: #e6e8ec; font: 15px system-ui, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; }
+  #game { display: block; outline: none; }
+  #join { position: fixed; inset: 0; display: grid; place-items: center; background: #0d0f14; }
+  #join[hidden] { display: none; }
+  form { display: grid; gap: 12px; width: min(320px, 90vw); }
+  h1 { margin: 0 0 8px; font-size: 28px; }
+  label { display: grid; gap: 4px; }
+  input, button { font: inherit; padding: 9px 10px; border-radius: 6px; border: 1px solid #3a4150; background: #171b23; color: inherit; }
+  button { cursor: pointer; background: #2b5fb8; border-color: #2b5fb8; }
+  button.plain { background: #171b23; border-color: #3a4150; }
+  button:disabled, input:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
+  #message { min-height: 1.4em; margin: 0; }
+  #message.error { color: #ff9a8f; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="game" tabindex="0"></canvas></div>
+<div id="join">
+  <form id="form">
+    <h1>Infected</h1>
+    <label>Server address <input id="server" autocomplete="off" spellcheck="false" required></label>
+    <label>Room code <input id="room" autocomplete="off" spellcheck="false" required></label>
+    <button id="online">Join match</button>
+    <button id="solo" type="button" class="plain">Play solo</button>
+    <p id="message" role="status">Loading game…</p>
+  </form>
+</div>
+<script>
+  // Query options: server, room (prefill the form); for development also
+  // auto=online|solo, bot=1 (walk in circles) and lag=MS.
+  const $ = id => document.getElementById(id);
+  const query = new URLSearchParams(location.search);
+  const canvas = $("game");
+  let ready = false, over = false;
+
+  $("server").value = query.get("server") ?? "127.0.0.1:5577";
+  $("room").value = query.get("room") ?? "";
+
+  function show(message, isError) {
+    $("message").textContent = message;
+    $("message").className = isError ? "error" : "";
+  }
+  function busy(on) {
+    for (const el of $("form").elements) el.disabled = on;
+  }
+  busy(true);
+
+  // Called by the game.
+  window.infected = {
+    pointerLocked: () => document.pointerLockElement === canvas,
+    stats: json => { window.infected.latest = JSON.parse(json); },
+    connectionFailed: message => {
+      over = true;
+      document.exitPointerLock();
+      $("join").hidden = false;
+      // The engine can only start once per page, so rejoining reloads it.
+      busy(false);
+      $("online").textContent = "Reload to rejoin";
+      $("solo").hidden = true;
+      show(message, true);
+    },
+  };
+
+  function begin(start) {
+    $("join").hidden = true;
+    start();
+    canvas.focus();
+  }
+
+  async function joinOnline() {
+    const server = $("server").value.trim(), room = $("room").value.trim();
+    busy(true);
+    show("Joining…");
+    try {
+      if (!("WebTransport" in window)) {
+        throw new Error("This page needs WebTransport. Use a current Chrome or Edge, on localhost or https.");
+      }
+      let response;
+      try {
+        response = await fetch(`http://${server}/join?room=${encodeURIComponent(room)}`, { signal: AbortSignal.timeout(5000) });
+      } catch {
+        throw new Error(`Could not reach ${server}. Is the server running?`);
+      }
+      const body = await response.text();
+      if (!response.ok) throw new Error(body);
+      begin(() => wasmBindings.start_online(server, body, query.has("bot"), Number(query.get("lag")) || 0));
+    } catch (error) {
+      busy(false);
+      show(error.message, true);
+    }
+  }
+  function playSolo() {
+    begin(() => wasmBindings.start_solo(query.has("bot")));
+  }
+
+  $("form").addEventListener("submit", event => {
+    event.preventDefault();
+    if (over) location.reload();
+    else if (ready) joinOnline();
+  });
+  $("solo").addEventListener("click", () => ready && playSolo());
+
+  // Browsers only allow mouse capture from a user gesture.
+  canvas.addEventListener("click", () => {
+    if (document.pointerLockElement !== canvas) canvas.requestPointerLock()?.catch?.(() => {});
+  });
+
+  addEventListener("TrunkApplicationStarted", () => {
+    ready = true;
+    busy(false);
+    show("");
+    if (query.get("auto") === "online") joinOnline();
+    if (query.get("auto") === "solo") playSolo();
+  });
+</script>
+</body>
+</html>

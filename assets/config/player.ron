@@ -1,0 +1,11 @@
+// Movement tuning. Embedded into both the client and the server at compile
+// time, because prediction only works if both sides use identical values.
+(
+    walk_speed: 4.5,          // m/s
+    sprint_speed: 7.0,        // m/s
+    ground_acceleration: 60.0, // m/s^2
+    air_acceleration: 15.0,   // m/s^2
+    jump_speed: 5.5,          // m/s
+    gravity: 16.0,            // m/s^2
+    terminal_speed: 40.0,     // m/s
+)

@@ -1,0 +1,41 @@
+//! Client: rendering, input, prediction, and an embedded server for solo play.
+
+pub mod input;
+pub mod join;
+pub mod net;
+#[cfg(target_family = "wasm")]
+pub mod web;
+
+mod hud;
+mod render;
+
+use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
+use bevy::prelude::*;
+use net::{GameMode, NetPlugin};
+
+/// Options that only matter for development and automated tests.
+#[derive(Resource, Clone, Copy, Default, Debug)]
+pub struct DevOptions {
+    /// Walk in circles without any keyboard input.
+    pub bot: bool,
+    /// Extra one-way delay added to everything received, in milliseconds.
+    pub lag_ms: u64,
+}
+
+pub fn run(mode: GameMode, dev: DevOptions) {
+    let mut app = App::new();
+    app.add_plugins((
+        DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Infected".into(),
+                canvas: Some("#game".into()),
+                fit_canvas_to_parent: true,
+                ..default()
+            }),
+            ..default()
+        }),
+        FrameTimeDiagnosticsPlugin::default(),
+    ));
+    app.add_plugins((NetPlugin { mode, dev }, input::MousePlugin, render::RenderPlugin, hud::HudPlugin));
+    app.run();
+}

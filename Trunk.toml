@@ -1,0 +1,11 @@
+[build]
+target = "index.html"
+dist = "dist"
+
+[watch]
+# Leave out target/, or building the server would trigger browser rebuilds.
+watch = ["index.html", "Cargo.toml", "crates", "assets"]
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 8080
