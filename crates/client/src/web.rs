@@ -6,7 +6,8 @@ use bevy::prelude::*;
 use lightyear::prelude::Predicted;
 use serde_json::json;
 use shared::join::JoinTicket;
-use shared::protocol::Player;
+use shared::protocol::{Player, Tally};
+use shared::weapons::Loadout;
 use shared::zombie::Zombie;
 use wasm_bindgen::prelude::*;
 
@@ -47,6 +48,7 @@ pub fn publish_stats(
     rtt: Option<u128>,
     players: &Query<(&Player, &Transform, Has<Predicted>)>,
     zombies: &Query<&Transform, With<Zombie>>,
+    me: Option<(&Loadout, &Tally)>,
 ) {
     let players: Vec<_> = players
         .iter()
@@ -54,5 +56,13 @@ pub fn publish_stats(
         .collect();
     let zombies: Vec<_> = zombies.iter().map(|at| at.translation.to_array()).collect();
     let rtt = rtt.map(|ms| ms as u64);
-    stats(&json!({ "fps": fps, "rtt": rtt, "players": players, "zombies": zombies }).to_string());
+    let me = me.map(|(loadout, tally)| {
+        json!({
+            "weapon": format!("{:?}", loadout.active), "hands": format!("{:?}", loadout.hands),
+            "magazine": loadout.ammo().magazine, "reserve": loadout.ammo().reserve,
+            "shots": loadout.shots, "swings": loadout.swings, "hits": tally.hits, "kills": tally.kills,
+        })
+    });
+    let stats_json = json!({ "fps": fps, "rtt": rtt, "players": players, "zombies": zombies, "me": me });
+    stats(&stats_json.to_string());
 }

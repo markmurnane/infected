@@ -2,13 +2,17 @@
 //! WebTransport on localhost, and the in-process solo server.
 
 use ::client::DevOptions;
+use ::client::input::{LocalLook, MouseCaptured};
 use ::client::join::request_ticket;
 use ::client::net::{ConnectionStatus, GameMode, NetPlugin};
 use ::server::dedicated::{ServerInfo, ServerOptions, build_app};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use lightyear::prelude::*;
-use shared::protocol::Player;
+use shared::config::ZombieConfig;
+use shared::movement::EYE_OFFSET;
+use shared::protocol::{Player, PlayerLook, Tally};
+use shared::weapons::{Loadout, ray_hits_zombie};
 use shared::zombie::Zombie;
 use std::time::{Duration, Instant};
 
@@ -161,11 +165,12 @@ fn zombies_chase_players_and_every_client_sees_the_same() {
     run_until(apps, "both clients show both zombies", |apps| {
         apps[1..].iter_mut().all(|app| zombies(app).len() == 2)
     });
-    // With the limit reached, no more appear.
+    // How soon depends on where it spawned: some have to walk around a wall.
     let before = zombie_gap(apps[1]);
+    run_until(apps, "the zombie came closer", |apps| zombie_gap(apps[1]) < before - 2.0);
+    // With the limit reached, no more appear.
     run_for(apps, Duration::from_millis(1500));
     assert_eq!(zombies(apps[0]).len(), 2);
-    assert!(before - zombie_gap(apps[1]) > 2.0, "the zombie did not come closer");
 
     // Clients see zombies slightly in the past, but in the same place.
     let truth = zombies(apps[0]);
@@ -230,4 +235,152 @@ fn zombies_move_smoothly_between_updates() {
     let mut client = online(&address, DevOptions::default());
     let frozen = frozen_frames(&mut [&mut server, &mut client]);
     assert!(frozen < 0.2, "online: stood still in {frozen} of frames");
+}
+
+/// Gives a headless client the buttons a window would provide.
+fn take_controls(app: &mut App) {
+    app.insert_resource(ButtonInput::<KeyCode>::default());
+    app.insert_resource(ButtonInput::<MouseButton>::default());
+    app.insert_resource(MouseCaptured(true));
+    // Presses only count as new for one frame.
+    app.add_systems(
+        Last,
+        |mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse: ResMut<ButtonInput<MouseButton>>| {
+            keys.clear();
+            mouse.clear();
+        },
+    );
+}
+
+fn select_rifle(app: &mut App) {
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit2);
+}
+
+fn set_trigger(app: &mut App, down: bool) {
+    let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    if down { buttons.press(MouseButton::Left) } else { buttons.release(MouseButton::Left) }
+}
+
+/// The local player's own component, or on the server the given player's.
+fn of_slot<C: Component + Copy>(app: &mut App, slot: u8) -> C {
+    let world = app.world_mut();
+    let mut players = world.query::<(&Player, &C)>();
+    *players.iter(world).find(|(player, _)| player.slot == slot).expect("no such player").1
+}
+
+fn my_slot(app: &mut App) -> u8 {
+    let world = app.world_mut();
+    world.query_filtered::<&Player, With<Predicted>>().single(world).unwrap().slot
+}
+
+/// Looks at the chest of the first zombie as this client draws it. Returns the
+/// eye position and the view direction.
+fn aim_at_zombie(app: &mut App) -> Option<(Vec3, Vec3)> {
+    let eye = position::<With<Predicted>>(app)? + Vec3::Y * EYE_OFFSET;
+    let chest = *zombies(app).first()? + Vec3::Y * 0.4;
+    let to = (chest - eye).normalize();
+    let look = PlayerLook { yaw: f32::atan2(-to.x, -to.z), pitch: to.y.asin() };
+    app.world_mut().resource_mut::<LocalLook>().0 = look;
+    Some((eye, look.rotation() * Vec3::NEG_Z))
+}
+
+#[test]
+fn shooting_responds_before_the_server_and_agrees_with_it() {
+    let (mut server, address) = start_server(0);
+    let mut shooter = online(&address, DevOptions { lag_ms: 150, ..default() });
+    let mut other = online(&address, DevOptions::default());
+    take_controls(&mut shooter);
+    let apps = &mut [&mut server, &mut shooter, &mut other];
+    run_until(apps, "everyone sees both players", |apps| apps.iter_mut().all(|app| player_count(app) == 2));
+    run_for(apps, Duration::from_secs(1));
+
+    let me = my_slot(apps[1]);
+    set_trigger(apps[1], true);
+    let pressed = Instant::now();
+    run_until(apps, "the shot is predicted", |apps| of_slot::<Loadout>(apps[1], me).shots == 1);
+    assert!(pressed.elapsed() < Duration::from_millis(100), "took {:?}", pressed.elapsed());
+    assert_eq!(of_slot::<Loadout>(apps[1], me).ammo().magazine, 11);
+    set_trigger(apps[1], false);
+
+    // The other client learns about it too, which is what draws the tracer.
+    run_until(apps, "the other client sees the shot", |apps| of_slot::<Loadout>(apps[2], me).shots == 1);
+    run_for(apps, Duration::from_millis(800));
+    let [server, shooter, other] = apps;
+    let truth = of_slot::<Loadout>(server, me);
+    assert_eq!(truth.shots, 1);
+    assert_eq!(of_slot::<Loadout>(shooter, me), truth);
+    assert_eq!(of_slot::<Loadout>(other, me), truth);
+}
+
+/// Moves something on the server, as if it had walked there.
+fn put<F: bevy::ecs::query::QueryFilter>(server: &mut App, x: f32, z: f32) {
+    let world = server.world_mut();
+    let mut found = world.query_filtered::<&mut avian3d::prelude::Position, F>();
+    for mut position in found.iter_mut(world) {
+        (position.0.x, position.0.z) = (x, z);
+    }
+}
+
+/// A zombie crosses the shooter's view, 200 ms of lag away from where it is.
+#[test]
+fn laggy_players_hit_what_they_see() {
+    let (mut server, address) = start_server(1);
+    server.world_mut().resource_mut::<ZombieConfig>().health = 1_000_000;
+    let mut bait = online(&address, DevOptions::default());
+    run_until(&mut [&mut server, &mut bait], "the bait joined", |apps| player_count(apps[1]) == 1);
+    put::<With<Player>>(&mut server, -1.5, -6.5);
+    let mut shooter = online(&address, DevOptions { lag_ms: 200, ..default() });
+    take_controls(&mut shooter);
+    let apps = &mut [&mut server, &mut bait, &mut shooter];
+    run_until(apps, "the shooter sees the zombie", |apps| {
+        position::<With<Predicted>>(apps[2]).is_some() && !zombies(apps[2]).is_empty()
+    });
+    let me = my_slot(apps[2]);
+    let world = apps[0].world_mut();
+    let mut players = world.query::<(&Player, &mut avian3d::prelude::Position)>();
+    let (_, mut at) = players.iter_mut(world).find(|(player, _)| player.slot == me).unwrap();
+    (at.0.x, at.0.z) = (-6.0, 7.0);
+    select_rifle(apps[2]);
+    // The shooter's view glides to where the server just put them; wait for it.
+    run_for(apps, Duration::from_millis(3000));
+    // From here it walks along the far wall towards the bait.
+    put::<With<Zombie>>(apps[0], -10.5, -6.8);
+    run_for(apps, Duration::from_millis(700));
+
+    set_trigger(apps[2], true);
+    let (mut frames, mut uncompensated_misses) = (0, 0);
+    let start = Instant::now();
+    run_until(apps, "time to shoot is over", |apps| {
+        let (eye, direction) = aim_at_zombie(apps[2]).unwrap();
+        frames += 1;
+        uncompensated_misses += ray_hits_zombie(eye, direction, zombies(apps[0])[0]).is_none() as u32;
+        start.elapsed() > Duration::from_millis(1300)
+    });
+    set_trigger(apps[2], false);
+    run_for(apps, Duration::from_millis(500));
+
+    let shots = of_slot::<Loadout>(apps[0], me).shots;
+    let hits = of_slot::<Tally>(apps[0], me).hits;
+    let missed = uncompensated_misses as f32 / frames as f32;
+    println!("{hits} of {shots} shots hit; without compensation {:.0}% would miss", missed * 100.0);
+    assert!(shots >= 10, "only {shots} shots");
+    assert!(missed > 0.8, "the zombie did not move enough to prove anything");
+    assert!(hits as f32 >= shots as f32 * 0.9, "only {hits} of {shots} shots hit");
+    assert_eq!(of_slot::<Tally>(apps[2], me).hits, hits);
+}
+
+#[test]
+fn solo_players_can_kill_zombies() {
+    let mut app = headless_client(GameMode::Solo, DevOptions { max_zombies: Some(1), ..default() });
+    take_controls(&mut app);
+    run_until(&mut [&mut app], "a zombie spawned", |apps| !zombies(apps[0]).is_empty());
+    select_rifle(&mut app);
+    set_trigger(&mut app, true);
+    run_until(&mut [&mut app], "a zombie was killed", |apps| {
+        aim_at_zombie(apps[0]);
+        of_slot::<Tally>(apps[0], 0).kills == 1
+    });
+    // The next one takes its place.
+    set_trigger(&mut app, false);
+    run_until(&mut [&mut app], "another one spawned", |apps| !zombies(apps[0]).is_empty());
 }

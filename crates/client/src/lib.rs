@@ -6,6 +6,7 @@ pub mod net;
 #[cfg(target_family = "wasm")]
 pub mod web;
 
+mod effects;
 mod hud;
 mod render;
 
@@ -38,6 +39,12 @@ pub fn run(mode: GameMode, dev: DevOptions) {
         }),
         FrameTimeDiagnosticsPlugin::default(),
     ));
-    app.add_plugins((NetPlugin { mode, dev }, input::MousePlugin, render::RenderPlugin, hud::HudPlugin));
+    app.add_plugins((
+        NetPlugin { mode, dev },
+        input::MousePlugin,
+        render::RenderPlugin,
+        effects::EffectsPlugin,
+        hud::HudPlugin,
+    ));
     app.run();
 }

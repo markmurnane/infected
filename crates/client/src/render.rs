@@ -44,7 +44,7 @@ struct Body {
     player: Entity,
 }
 
-fn setup(mut commands: Commands) {
+pub fn setup(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
         // The default tonemapper needs lookup tables that would grow the download.
@@ -111,6 +111,12 @@ fn add_remote_bodies(
                         Mesh3d(meshes.add(visor)),
                         MeshMaterial3d(materials.add(Color::srgb(0.08, 0.08, 0.1))),
                         Transform::from_xyz(0.0, EYE_OFFSET - 0.1, 0.0),
+                    ))
+                    .with_child((
+                        // The weapon, held where tracers start.
+                        Mesh3d(meshes.add(Cuboid::new(0.07, 0.09, 0.5))),
+                        MeshMaterial3d(materials.add(Color::srgb(0.13, 0.14, 0.16))),
+                        Transform::from_xyz(0.22, -0.12, -0.35),
                     ));
                 });
         });
@@ -119,7 +125,7 @@ fn add_remote_bodies(
 
 /// Shared by every zombie, so a crowd can be drawn in few batches.
 #[derive(Resource)]
-struct ZombieArt {
+pub struct ZombieArt {
     body: Handle<Mesh>,
     arm: Handle<Mesh>,
     skin: Handle<StandardMaterial>,
@@ -151,15 +157,19 @@ fn add_zombie_bodies(
 ) {
     for zombie in &zombies {
         commands.entity(zombie).insert(Visibility::default()).with_children(|root| {
-            root.spawn((Mesh3d(art.body.clone()), MeshMaterial3d(art.skin.clone())));
-            for x in [-0.22, 0.22] {
-                root.spawn((
-                    Mesh3d(art.arm.clone()),
-                    MeshMaterial3d(art.arm_skin.clone()),
-                    Transform::from_xyz(x, 0.4, -0.5),
-                ));
-            }
+            spawn_zombie_body(root, &art);
         });
+    }
+}
+
+pub fn spawn_zombie_body(root: &mut ChildSpawnerCommands, art: &ZombieArt) {
+    root.spawn((Mesh3d(art.body.clone()), MeshMaterial3d(art.skin.clone())));
+    for x in [-0.22, 0.22] {
+        root.spawn((
+            Mesh3d(art.arm.clone()),
+            MeshMaterial3d(art.arm_skin.clone()),
+            Transform::from_xyz(x, 0.4, -0.5),
+        ));
     }
 }
 

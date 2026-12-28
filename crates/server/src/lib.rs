@@ -1,6 +1,7 @@
 //! Authoritative game logic. The dedicated server binary and the client's solo
 //! mode both run exactly this plugin.
 
+mod combat;
 #[cfg(feature = "dedicated")]
 pub mod dedicated;
 #[cfg(feature = "dedicated")]
@@ -13,8 +14,10 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::ActionState;
 use lightyear::prelude::server::*;
 use lightyear::prelude::*;
+use shared::config::WeaponsConfig;
 use shared::movement::{PLAYER_HEIGHT, player_physics};
-use shared::protocol::{Player, PlayerInput, PlayerLook};
+use shared::protocol::{Player, PlayerInput, PlayerLook, Tally};
+use shared::weapons::Loadout;
 use shared::{MAX_PLAYERS, SEND_INTERVAL, map};
 
 #[derive(Default)]
@@ -27,6 +30,7 @@ impl Plugin for GameServerPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ReplicationMetadata::new(SEND_INTERVAL));
         app.add_plugins(zombies::ZombiePlugin { max_zombies: self.max_zombies });
+        app.add_plugins(combat::CombatPlugin);
         app.add_observer(prepare_link);
         app.add_observer(spawn_player);
     }
@@ -46,6 +50,7 @@ fn spawn_player(
     connected: On<Add<Connected>>,
     clients: Query<&RemoteId, With<ClientOf>>,
     players: Query<&Player>,
+    weapons: Res<WeaponsConfig>,
     mut commands: Commands,
 ) {
     let Ok(&RemoteId(peer)) = clients.get(connected.entity) else {
@@ -61,6 +66,8 @@ fn spawn_player(
     commands.spawn((
         Player { slot },
         PlayerLook::default(),
+        Loadout::new(&weapons),
+        Tally::default(),
         ActionState::<PlayerInput>::default(),
         // A little above the floor, so the body never starts inside it.
         Position(feet + Vec3::Y * (PLAYER_HEIGHT / 2.0 + 0.05)),

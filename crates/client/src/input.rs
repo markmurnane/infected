@@ -1,10 +1,11 @@
 use crate::DevOptions;
-use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use lightyear::prelude::client::input::InputSystems;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
 use shared::protocol::{Player, PlayerInput, PlayerLook};
+use shared::weapons::{Loadout, WeaponKind};
 
 const RADIANS_PER_PIXEL: f32 = 0.0022;
 
@@ -16,13 +17,28 @@ pub struct LocalLook(pub PlayerLook);
 #[derive(Resource, Default, PartialEq)]
 pub struct MouseCaptured(pub bool);
 
+/// Button presses since the last tick, so that a tap shorter than a tick, or
+/// than a slow frame, still counts.
+#[derive(Resource, Default)]
+struct Presses {
+    /// Held down since a click made while the mouse was already captured. The
+    /// click that captures it must not fire.
+    trigger: bool,
+    fire: bool,
+    jump: bool,
+    reload: bool,
+    melee: bool,
+    select: Option<WeaponKind>,
+}
+
 /// Turns device state into [`PlayerInput`]. Works without a window.
 pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LocalLook>().init_resource::<MouseCaptured>();
+        app.init_resource::<LocalLook>().init_resource::<MouseCaptured>().init_resource::<Presses>();
         app.add_observer(mark_controlled_player);
+        app.add_systems(PreUpdate, collect_presses.after(bevy::input::InputSystems));
         app.add_systems(FixedPreUpdate, write_input.in_set(InputSystems::WriteClientInputs));
     }
 }
@@ -37,11 +53,48 @@ fn mark_controlled_player(
     }
 }
 
+fn collect_presses(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    scroll: Option<Res<AccumulatedMouseScroll>>,
+    captured: Res<MouseCaptured>,
+    loadout: Query<&Loadout, With<InputMarker<PlayerInput>>>,
+    mut presses: ResMut<Presses>,
+) {
+    if !captured.0 {
+        *presses = Presses::default();
+        return;
+    }
+    if let Some(buttons) = buttons {
+        presses.fire |= buttons.just_pressed(MouseButton::Left);
+        presses.trigger |= buttons.just_pressed(MouseButton::Left);
+        presses.trigger &= buttons.pressed(MouseButton::Left);
+    }
+    if let Some(keys) = keys {
+        presses.jump |= keys.just_pressed(KeyCode::Space);
+        presses.reload |= keys.just_pressed(KeyCode::KeyR);
+        presses.melee |= keys.just_pressed(KeyCode::KeyV);
+        if keys.just_pressed(KeyCode::Digit1) {
+            presses.select = Some(WeaponKind::Pistol);
+        }
+        if keys.just_pressed(KeyCode::Digit2) {
+            presses.select = Some(WeaponKind::Rifle);
+        }
+    }
+    // With two weapons, scrolling either way means the other one.
+    if scroll.is_some_and(|scroll| scroll.delta.y != 0.0)
+        && let Ok(loadout) = loadout.single()
+    {
+        presses.select = Some(loadout.active.other());
+    }
+}
+
 fn write_input(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     captured: Res<MouseCaptured>,
     dev: Res<DevOptions>,
     time: Res<Time>,
+    mut presses: ResMut<Presses>,
     mut look: ResMut<LocalLook>,
     mut states: Query<&mut ActionState<PlayerInput>, With<InputMarker<PlayerInput>>>,
 ) {
@@ -54,8 +107,13 @@ fn write_input(
         input.forward = axis(KeyCode::KeyW, KeyCode::KeyS);
         input.right = axis(KeyCode::KeyD, KeyCode::KeyA);
         input.sprint = keys.pressed(KeyCode::ShiftLeft);
-        input.jump = keys.pressed(KeyCode::Space);
+        input.jump = keys.pressed(KeyCode::Space) || presses.jump;
     }
+    input.fire = presses.trigger || presses.fire;
+    input.reload = presses.reload;
+    input.melee = presses.melee;
+    input.select = presses.select;
+    *presses = Presses { trigger: presses.trigger, ..default() };
     input.yaw = look.0.yaw;
     input.pitch = look.0.pitch;
     for mut state in &mut states {
@@ -68,7 +126,7 @@ pub struct MousePlugin;
 
 impl Plugin for MousePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreUpdate, (capture_mouse, mouse_look).chain().after(bevy::input::InputSystems));
+        app.add_systems(PreUpdate, (capture_mouse, mouse_look).chain().after(collect_presses));
     }
 }
 

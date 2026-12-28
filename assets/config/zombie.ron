@@ -1,5 +1,6 @@
 // Distances in metres, times in seconds.
 (
+    health: 100,
     speed: 3.0,
     // Each zombie's speed differs by up to this fraction, so crowds spread out.
     speed_variation: 0.2,

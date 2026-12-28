@@ -22,6 +22,7 @@
   button.plain { background: #171b23; border-color: #3a4150; }
   button:disabled, input:disabled { opacity: .5; cursor: default; }
   :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
+  #controls { margin: 0; color: #9aa3b2; font-size: 13px; line-height: 1.5; }
   #message { min-height: 1.4em; margin: 0; }
   #message.error { color: #ff9a8f; }
 </style>
@@ -35,6 +36,7 @@
     <label>Room code <input id="room" autocomplete="off" spellcheck="false" required></label>
     <button id="online">Join match</button>
     <button id="solo" type="button" class="plain">Play solo</button>
+    <p id="controls">WASD move, Shift sprint, Space jump, mouse aim and fire, R reload, V melee, 1 / 2 or wheel switch weapon, Esc release mouse.</p>
     <p id="message" role="status">Loading game…</p>
   </form>
 </div>

@@ -3,8 +3,9 @@
 A first-person, round-based co-op zombie survival game for the browser, written
 in Rust. Bevy 0.20, avian3d 0.8, lightyear 0.31.
 
-**Status: milestone 2.** Up to four players share a two-room map in which zombies
-spawn and chase the nearest player. There are no weapons, damage or rounds yet.
+**Status: milestone 3.** Up to four players share a two-room map and fight the
+zombies chasing them with a pistol, a rifle and melee. Zombies don't attack yet,
+and there are no rounds or points.
 
 ## Run it
 
@@ -26,8 +27,9 @@ cargo run -p client -- --solo
 cargo run -p client -- --server 127.0.0.1:5577 --room TEST
 ```
 
-Controls: click to capture the mouse, WASD to move, Shift to sprint, Space to
-jump, Esc to release the mouse.
+Controls: click to capture the mouse, then WASD to move, Shift to sprint, Space to
+jump, left button to fire, R to reload, V for melee, 1 / 2 or the wheel to switch
+weapon, Esc to release the mouse.
 
 ## Test it
 
@@ -59,6 +61,15 @@ Only the server logic simulates zombies; clients receive and interpolate their
 positions. They walk on a navmesh built at startup from the same boxes as the map
 (`crates/shared/src/map.rs`), so changing the map needs no extra step. All ground
 is flat: zombies cannot climb onto crates.
+
+## How shooting works
+
+Weapon handling (`crates/shared/src/weapons.rs`) runs on the client and the server
+alike, so firing, ammo and reloading respond at once. Only the server decides what
+was hit. Players see zombies slightly in the past, so the server keeps each
+zombie's last half second of positions and judges a shot by where the shooter saw
+them (`crates/server/src/combat.rs`). Tracers and impacts are the client's guess;
+the crosshair flashes yellow (hit) or red (kill) once the server confirms.
 
 ## How joining works
 

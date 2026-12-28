@@ -1,5 +1,6 @@
 //! Tuning data from `assets/config`, compiled into both sides.
 
+use crate::weapons::WeaponKind;
 use bevy::prelude::*;
 use serde::Deserialize;
 
@@ -26,6 +27,7 @@ impl PlayerConfig {
 #[derive(Resource, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ZombieConfig {
+    pub health: u32,
     pub speed: f32,
     pub speed_variation: f32,
     pub turn_speed: f32,
@@ -40,6 +42,51 @@ impl ZombieConfig {
     pub fn embedded() -> Self {
         ron::from_str(include_str!("../../../assets/config/zombie.ron"))
             .expect("assets/config/zombie.ron is invalid")
+    }
+}
+
+/// See `assets/config/weapons.ron` for what each value means.
+#[derive(Resource, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct WeaponsConfig {
+    pub pistol: GunConfig,
+    pub rifle: GunConfig,
+    pub melee: MeleeConfig,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct GunConfig {
+    pub automatic: bool,
+    pub damage: u32,
+    pub range: f32,
+    pub fire_interval: f32,
+    pub magazine: u16,
+    pub reserve: u16,
+    pub reload_time: f32,
+    pub draw_time: f32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct MeleeConfig {
+    pub damage: u32,
+    pub range: f32,
+    pub angle: f32,
+    pub interval: f32,
+}
+
+impl WeaponsConfig {
+    pub fn embedded() -> Self {
+        ron::from_str(include_str!("../../../assets/config/weapons.ron"))
+            .expect("assets/config/weapons.ron is invalid")
+    }
+
+    pub fn gun(&self, kind: WeaponKind) -> &GunConfig {
+        match kind {
+            WeaponKind::Pistol => &self.pistol,
+            WeaponKind::Rifle => &self.rifle,
+        }
     }
 }
 
@@ -64,5 +111,18 @@ mod tests {
         assert!(c.speed * (1.0 + c.speed_variation) < PlayerConfig::embedded().sprint_speed);
         assert!(c.stop_distance > PLAYER_RADIUS + ZOMBIE_RADIUS);
         assert_eq!(c.max_active, 24);
+        assert!(c.health > 0);
+    }
+
+    #[test]
+    fn embedded_weapons_config_is_valid() {
+        let c = WeaponsConfig::embedded();
+        for gun in [&c.pistol, &c.rifle] {
+            assert!(gun.damage > 0 && gun.magazine > 0 && gun.range > 0.0);
+            // Otherwise switching back and forth would fire faster.
+            assert!(gun.draw_time > gun.fire_interval);
+        }
+        // A swing has to reach a zombie that has walked up to the player.
+        assert!(c.melee.range > ZombieConfig::embedded().stop_distance);
     }
 }

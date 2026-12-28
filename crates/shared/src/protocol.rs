@@ -1,3 +1,4 @@
+use crate::weapons::{Loadout, WeaponKind};
 use crate::zombie::Zombie;
 use bevy::curve::{Curve, Ease, FunctionCurve, Interval};
 use bevy::ecs::entity::{EntityMapper, MapEntities};
@@ -7,12 +8,19 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// Identifies incompatible builds: bump it when the protocol changes.
-pub const PROTOCOL_ID: u64 = 2;
+pub const PROTOCOL_ID: u64 = 3;
 
 /// A player character. `slot` is 0..MAX_PLAYERS and picks the colour.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Player {
     pub slot: u8,
+}
+
+/// What the server has credited a player with.
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub hits: u32,
+    pub kills: u32,
 }
 
 /// Where a player is looking. Physics bodies never rotate, so this is separate
@@ -60,6 +68,10 @@ pub struct PlayerInput {
     pub right: i8,
     pub sprint: bool,
     pub jump: bool,
+    pub fire: bool,
+    pub reload: bool,
+    pub melee: bool,
+    pub select: Option<WeaponKind>,
     pub yaw: f32,
     pub pitch: f32,
 }
@@ -72,9 +84,15 @@ pub struct ProtocolPlugin;
 
 impl Plugin for ProtocolPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(input::native::InputPlugin::<PlayerInput>::default());
+        app.add_plugins(input::native::InputPlugin::<PlayerInput> {
+            // Clients report how far in the past they see everyone else, so the
+            // server can judge shots by what the shooter saw. Off by default.
+            config: input::InputConfig { lag_compensation: true, ..default() },
+        });
         app.component::<Player>().replicate();
         app.component::<Zombie>().replicate();
+        app.component::<Tally>().replicate();
+        app.component::<Loadout>().replicate().predict();
         app.component::<PlayerLook>().replicate().add_linear_interpolation();
         // Position and LinearVelocity are registered by LightyearAvianPlugin.
     }

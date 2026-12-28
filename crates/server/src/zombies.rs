@@ -1,6 +1,7 @@
 //! Zombie spawning and chasing. They walk on the navmesh rather than using
 //! physics, which keeps a full crowd cheap in the browser.
 
+use crate::combat::{Health, Trail};
 use crate::nav::NavMap;
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -13,6 +14,10 @@ use shared::config::ZombieConfig;
 use shared::map::{self, ZOMBIE_SPAWNS};
 use shared::protocol::Player;
 use shared::zombie::{ZOMBIE_HEIGHT, ZOMBIE_RADIUS, Zombie};
+
+/// Everything that moves zombies.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ZombieSystems;
 
 pub struct ZombiePlugin {
     pub max_zombies: Option<usize>,
@@ -28,7 +33,10 @@ impl Plugin for ZombiePlugin {
         });
         app.insert_resource(config);
         app.insert_resource(NavMap::build(&map::boxes()));
-        app.add_systems(FixedUpdate, (clear_empty_match, spawn_zombies, choose_routes, walk).chain());
+        app.add_systems(
+            FixedUpdate,
+            (clear_empty_match, spawn_zombies, choose_routes, walk).chain().in_set(ZombieSystems),
+        );
     }
 }
 
@@ -114,6 +122,8 @@ fn spawn_zombies(
     let variation = spawner.rng.random_range(-config.speed_variation..=config.speed_variation);
     commands.spawn((
         zombie(at, config.speed * (1.0 + variation)),
+        Health(config.health),
+        Trail::default(),
         Replicate::to_clients(NetworkTarget::All),
         InterpolationTarget::to_clients(NetworkTarget::All),
     ));

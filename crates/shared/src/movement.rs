@@ -71,7 +71,8 @@ impl Plugin for MovementPlugin {
     }
 }
 
-type Simulated = (With<Player>, Or<(With<Predicted>, With<Replicate>)>);
+/// Players simulated by this app: everyone on the server, oneself on a client.
+pub type Simulated = (With<Player>, Or<(With<Predicted>, With<Replicate>)>);
 
 struct Move {
     player: Entity,
@@ -81,7 +82,7 @@ struct Move {
     collider: Collider,
 }
 
-fn move_players(
+pub fn move_players(
     time: Res<Time>,
     config: Res<PlayerConfig>,
     // `MoveAndSlide` reads the position of every collider, players included, so
