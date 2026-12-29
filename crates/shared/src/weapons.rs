@@ -69,8 +69,13 @@ pub struct Loadout {
     lowered: u16,
     /// The trigger was pulled before the weapon was up. It fires once it is.
     queued: bool,
+    /// Reload was pressed while the hands were busy. It starts once they are
+    /// free.
+    reload_queued: bool,
     /// Ticks until sprinting may resume after a shot.
     sprint_wait: u16,
+    /// The sprint key was down when the reload began and was not released since.
+    sprint_spent: bool,
     /// Ticks spent bringing the sights to the eye.
     aimed: u16,
     /// How far the last bullet strayed to the right and up.
@@ -97,7 +102,9 @@ impl Loadout {
             trigger_spent: false,
             lowered: 0,
             queued: false,
+            reload_queued: false,
             sprint_wait: 0,
+            sprint_spent: false,
             aimed: 0,
             stray: [0; 2],
             shots: 0,
@@ -159,10 +166,16 @@ impl Loadout {
     }
 
     /// Shooting, aiming, melee and reloading cut a sprint off. It resumes by
-    /// itself afterwards if the player still wants to sprint.
+    /// itself afterwards if the player still wants to sprint. Pressing sprint
+    /// anew during a reload interrupts the reload instead.
     pub fn free_to_sprint(&self, input: &PlayerInput) -> bool {
-        let using = input.fire || input.aim || input.melee || self.queued || self.sprint_wait > 0;
-        !using && matches!(self.hands, Hands::Ready | Hands::Drawing)
+        let using = input.fire || input.aim || input.melee || self.queued;
+        !using
+            && match self.hands {
+                Hands::Ready | Hands::Drawing => self.sprint_wait == 0,
+                Hands::Reloading => !self.sprint_spent,
+                Hands::Firing | Hands::Swinging => false,
+            }
     }
 
     /// The largest angle by which a bullet could stray now, in radians.
@@ -180,12 +193,19 @@ impl Loadout {
         self.hands = hands;
         self.busy = ticks(seconds);
         self.queued = false;
+        self.reload_queued = false;
     }
 
     /// Advances one tick and returns the attack made in it, if any.
     pub fn step(&mut self, input: &PlayerInput, config: &WeaponsConfig) -> Option<AttackKind> {
         // First, so that it is judged by the same state as in `move_players`.
         let sprinting = input.wants_to_sprint() && self.free_to_sprint(input);
+        self.sprint_spent &= input.wants_to_sprint();
+        if sprinting && self.hands == Hands::Reloading {
+            self.hands = Hands::Ready;
+            self.busy = 0;
+            self.sprint_wait = 0;
+        }
         self.sprint_wait = self.sprint_wait.saturating_sub(1);
         self.busy = self.busy.saturating_sub(1);
         if self.busy == 0 {
@@ -213,14 +233,15 @@ impl Loadout {
             self.aimed.min(full).saturating_sub(1)
         };
 
-        if input.fire && !self.trigger_spent && self.lowered > 0 && self.ammo().magazine > 0 {
+        let can_queue = matches!(self.hands, Hands::Ready | Hands::Drawing) && self.ammo().magazine > 0;
+        if input.fire && !self.trigger_spent && self.lowered > 0 && can_queue {
             self.queued = true;
         }
 
         // Melee and switching weapons may interrupt a reload, which then has
         // to start over.
         let free = matches!(self.hands, Hands::Ready | Hands::Reloading);
-        if input.melee && free {
+        if input.melee && (free || self.hands == Hands::Firing) {
             self.start(Hands::Swinging, config.melee.interval);
             self.swings = self.swings.wrapping_add(1);
             return Some(AttackKind::Melee);
@@ -233,16 +254,22 @@ impl Loadout {
             self.active = wanted;
             self.start(Hands::Drawing, config.gun(wanted).draw_time);
         }
+        // Presses last a single tick, so one that comes too early has to be
+        // remembered. While reloading it would be pointless.
+        self.reload_queued |= input.reload && self.hands != Hands::Reloading;
         if self.hands != Hands::Ready {
             return None;
         }
 
         let gun = config.gun(self.active);
         let ammo = self.ammo();
-        // An empty magazine reloads by itself.
-        let wants_reload = ammo.magazine == 0 || (input.reload && ammo.magazine < gun.magazine);
-        if wants_reload && ammo.reserve > 0 {
+        // An empty magazine reloads by itself, but not in the middle of a sprint.
+        let wants_reload =
+            (ammo.magazine == 0 && !sprinting) || (self.reload_queued && ammo.magazine < gun.magazine);
+        // A shot that was clicked first goes first.
+        if wants_reload && !self.queued && ammo.reserve > 0 {
             self.start(Hands::Reloading, gun.reload_time);
+            self.sprint_spent = input.wants_to_sprint();
             return None;
         }
         let pulled = input.fire && (gun.automatic || !self.trigger_spent);
@@ -256,9 +283,13 @@ impl Loadout {
             self.shots = self.shots.wrapping_add(1);
             self.sprint_wait = ticks(config.sprint_again);
             self.stray = stray(self.spread(config), self.shots, input);
+            let reload = self.reload_queued;
             self.start(Hands::Firing, gun.fire_interval);
+            self.reload_queued = reload;
             return Some(AttackKind::Shot(self.active));
         }
+        // Nothing to reload, so forget about it.
+        self.reload_queued &= self.queued;
         None
     }
 }
@@ -634,6 +665,96 @@ mod tests {
             hold(&mut loadout, &config, &sprint(), 0.2);
             assert_eq!(loadout.lowered(&config), 1.0, "{action:?}");
         }
+    }
+
+    #[test]
+    fn keys_pressed_right_after_a_shot_are_not_lost() {
+        let reload = PlayerInput { reload: true, ..default() };
+        let melee = PlayerInput { melee: true, ..default() };
+        let idle = PlayerInput::default();
+        // From the same tick as the shot until the hands are free again.
+        for wait in 0..12 {
+            let (mut loadout, config) = setup();
+            if wait == 0 {
+                loadout.step(&PlayerInput { reload: true, ..fire() }, &config);
+            } else {
+                loadout.step(&fire(), &config);
+                (1..wait).for_each(|_| assert!(loadout.step(&idle, &config).is_none()));
+                loadout.step(&reload, &config);
+            }
+            hold(&mut loadout, &config, &idle, config.pistol.fire_interval + 0.05);
+            assert_eq!(loadout.hands, Hands::Reloading, "reload pressed {wait} ticks after the shot");
+            hold(&mut loadout, &config, &idle, config.pistol.reload_time);
+            assert_eq!(loadout.ammo(), Ammo { magazine: 12, reserve: 119 });
+
+            let (mut loadout, config) = setup();
+            loadout.step(&fire(), &config);
+            (0..wait).for_each(|_| assert!(loadout.step(&idle, &config).is_none()));
+            assert_eq!(loadout.step(&melee, &config), Some(AttackKind::Melee), "{wait} ticks after the shot");
+        }
+    }
+
+    #[test]
+    fn a_reload_waits_for_the_shot_that_was_clicked_first() {
+        let (mut loadout, config) = setup();
+        hold(&mut loadout, &config, &sprint(), 1.0);
+        loadout.step(&PlayerInput { fire: true, ..sprint() }, &config);
+        loadout.step(&PlayerInput { reload: true, ..sprint() }, &config);
+        assert_eq!(hold(&mut loadout, &config, &sprint(), config.sprint_out + 0.2), 1);
+        assert_eq!(loadout.hands, Hands::Reloading);
+    }
+
+    #[test]
+    fn a_click_during_a_reload_does_not_fire_after_it() {
+        let (mut loadout, config) = sprinter();
+        loadout.step(&PlayerInput { reload: true, ..sprint() }, &config);
+        loadout.step(&fire(), &config);
+        assert_eq!(hold(&mut loadout, &config, &PlayerInput::default(), config.pistol.reload_time + 0.5), 0);
+        assert_eq!(loadout.ammo().magazine, 12);
+    }
+
+    #[test]
+    fn reload_works_while_the_trigger_is_held_and_is_forgotten_if_useless() {
+        let (mut loadout, config) = setup();
+        loadout.rifle = Some(Ammo::full(&config.rifle));
+        loadout.active = WeaponKind::Rifle;
+        hold(&mut loadout, &config, &fire(), 0.5);
+        loadout.step(&PlayerInput { reload: true, ..fire() }, &config);
+        hold(&mut loadout, &config, &fire(), config.rifle.fire_interval + 0.03);
+        assert_eq!(loadout.hands, Hands::Reloading);
+
+        // With a full magazine there is nothing to do, not even after a later shot.
+        let (mut loadout, config) = setup();
+        loadout.step(&PlayerInput { melee: true, ..default() }, &config);
+        loadout.step(&PlayerInput { reload: true, ..default() }, &config);
+        hold(&mut loadout, &config, &PlayerInput::default(), 1.0);
+        loadout.step(&fire(), &config);
+        hold(&mut loadout, &config, &PlayerInput::default(), 0.5);
+        assert_eq!((loadout.hands, loadout.ammo().magazine), (Hands::Ready, 11));
+    }
+
+    #[test]
+    fn pressing_sprint_anew_interrupts_a_reload() {
+        let (mut loadout, config) = setup();
+        loadout.pistol = Some(Ammo { magazine: 0, reserve: 50 });
+        hold(&mut loadout, &config, &PlayerInput::default(), 0.5);
+        assert_eq!(loadout.hands, Hands::Reloading);
+        hold(&mut loadout, &config, &sprint(), 3.0);
+        assert_eq!((loadout.hands, loadout.lowered(&config)), (Hands::Ready, 1.0));
+        assert_eq!(loadout.ammo(), Ammo { magazine: 0, reserve: 50 });
+        // The empty magazine is reloaded once the sprint is over.
+        loadout.step(&PlayerInput::default(), &config);
+        assert_eq!(loadout.hands, Hands::Reloading);
+
+        // Holding the key since before the reload does not interrupt it.
+        let (mut held, config) = sprinter();
+        held.step(&PlayerInput { reload: true, ..sprint() }, &config);
+        hold(&mut held, &config, &sprint(), 0.5);
+        assert_eq!(held.hands, Hands::Reloading);
+        // Letting go and pressing it again does.
+        held.step(&PlayerInput::default(), &config);
+        held.step(&sprint(), &config);
+        assert_eq!(held.hands, Hands::Ready);
     }
 
     #[test]

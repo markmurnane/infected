@@ -9,6 +9,7 @@ use serde::Deserialize;
 pub struct PlayerConfig {
     pub walk_speed: f32,
     pub sprint_speed: f32,
+    pub sprint_fov: f32,
     pub crawl_speed: f32,
     pub aim_speed: f32,
     pub ground_acceleration: f32,
@@ -117,6 +118,7 @@ mod tests {
         let c = PlayerConfig::embedded();
         assert!(c.sprint_speed > c.walk_speed && c.walk_speed > c.aim_speed);
         assert!(c.aim_speed > c.crawl_speed && c.crawl_speed > 0.0);
+        assert!((0.0..30.0).contains(&c.sprint_fov));
         assert!(c.air_drag < c.air_acceleration);
         assert!(c.gravity > 0.0 && c.jump_speed > 0.0);
     }

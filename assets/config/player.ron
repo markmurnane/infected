@@ -5,6 +5,8 @@
     crawl_speed: 1.0,         // m/s, while downed
     aim_speed: 2.8,           // m/s, while aiming
     sprint_speed: 7.0,        // m/s
+    // Degrees by which sprinting widens the field of view, normally 75.
+    sprint_fov: 7.0,
     ground_acceleration: 60.0, // m/s^2
     air_acceleration: 15.0,   // m/s^2
     // How fast momentum fades in the air when no direction is pressed.

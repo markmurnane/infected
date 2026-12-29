@@ -110,8 +110,10 @@ their feet the match is over, so a solo player who goes down has lost.
 Shots from the hip stray at random, within the circle that the crosshair shows.
 Holding the right mouse button looks down the sights: shots go exactly where they
 point, at the price of walking slower. Sprinting takes both arms, so shooting,
-aiming, melee and reloading cut it off. It resumes by itself if the key is still
-held. After a sprint the weapon needs a moment to come up before it fires.
+aiming, melee and reloading cut it off. The view widens a little while it lasts
+(`sprint_fov`). It resumes by itself if the key is still
+held. Pressing sprint during a reload interrupts the reload, which then has to start
+over. After a sprint the weapon needs a moment to come up before it fires.
 
 Jumps keep the speed they began with. It fades slowly when no direction is held.
 

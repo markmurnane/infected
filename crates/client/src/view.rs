@@ -4,11 +4,11 @@ use crate::effects::EffectArt;
 use bevy::prelude::*;
 use core::f32::consts::{PI, TAU};
 use lightyear::prelude::*;
-use shared::config::WeaponsConfig;
+use shared::config::{PlayerConfig, WeaponsConfig};
 use shared::survival::Life;
 use shared::weapons::{Hands, Loadout, WeaponKind};
 
-/// Vertical field of view when not aiming.
+/// Vertical field of view when neither aiming nor sprinting.
 pub const FOV: f32 = 75.0 * PI / 180.0;
 
 pub struct ViewPlugin;
@@ -35,13 +35,27 @@ pub struct Stance {
     pub swing: f32,
     /// Where in a stride a running player is, in radians.
     stride: f32,
-    /// Magnification.
+    /// Magnification from aiming.
     pub zoom: f32,
+    /// How far the view has widened because of sprinting.
+    wide: f32,
+    /// The resulting vertical field of view, in radians.
+    pub fov: f32,
 }
 
 impl Default for Stance {
     fn default() -> Self {
-        Self { aim: 0.0, run: 0.0, down: 0.0, recoil: 0.0, swing: 0.0, stride: 0.0, zoom: 1.0 }
+        Self {
+            aim: 0.0,
+            run: 0.0,
+            down: 0.0,
+            recoil: 0.0,
+            swing: 0.0,
+            stride: 0.0,
+            zoom: 1.0,
+            wide: 0.0,
+            fov: FOV,
+        }
     }
 }
 
@@ -55,6 +69,7 @@ impl Stance {
 fn update_stance(
     time: Res<Time>,
     config: Res<WeaponsConfig>,
+    player: Res<PlayerConfig>,
     me: Query<(&Loadout, &Life), With<Predicted>>,
     mut stance: ResMut<Stance>,
     mut lens: Single<&mut Projection, With<Camera3d>>,
@@ -70,6 +85,8 @@ fn update_stance(
     };
     approach(&mut stance.aim, loadout.aim(&config), 30.0);
     approach(&mut stance.run, loadout.lowered(&config), 16.0);
+    // Slower than the arms, or it would feel like a jolt.
+    approach(&mut stance.wide, loadout.lowered(&config), 8.0);
     let down = matches!(loadout.hands, Hands::Reloading | Hands::Drawing) as u8 as f32;
     approach(&mut stance.down, down, 14.0);
     stance.recoil = (stance.recoil - dt * 9.0).max(0.0);
@@ -78,12 +95,13 @@ fn update_stance(
 
     let zoom = if *life == Life::Dead { 1.0 } else { config.gun(loadout.active).zoom };
     stance.zoom = 1.0 + (zoom - 1.0) * stance.aim;
-    let fov = 2.0 * ((FOV / 2.0).tan() / stance.zoom).atan();
+    let widened = FOV + player.sprint_fov.to_radians() * stance.wide;
+    stance.fov = 2.0 * ((widened / 2.0).tan() / stance.zoom).atan();
     if let Projection::Perspective(current) = &**lens
-        && current.fov != fov
+        && current.fov != stance.fov
         && let Projection::Perspective(lens) = &mut **lens
     {
-        lens.fov = fov;
+        lens.fov = stance.fov;
     }
 }
 

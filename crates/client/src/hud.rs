@@ -390,7 +390,7 @@ fn update_crosshair(
         _ => Color::srgba(1.0, 1.0, 1.0, (1.0 - 2.0 * stance.aim.max(stance.run)).max(0.0)),
     };
     let half_height = window.height() / 2.0;
-    let per_radian = stance.zoom * half_height / (crate::view::FOV / 2.0).tan();
+    let per_radian = half_height / (stance.fov / 2.0).tan();
     const LENGTH: f32 = 9.0;
     const WIDTH: f32 = 2.0;
     let gap = (loadout.spread(&config).tan() * per_radian).round().max(6.0);
