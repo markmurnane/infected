@@ -16,6 +16,7 @@ use shared::protocol::{Player, PlayerLook, Tally};
 use shared::rounds::{MatchState, RoundsConfig};
 use shared::survival::{Life, SurvivalConfig, Vitals};
 use shared::weapons::{Loadout, WeaponKind, ray_hits_zombie};
+use shared::windows::{BOARDS, WINDOWS};
 use shared::zombie::Zombie;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
@@ -48,11 +49,14 @@ fn zombie_limit(max: usize) -> MatchOptions {
 }
 
 /// Starts rounds soon, and with zombies fast enough to see them move. They are
-/// harmless unless `dangerous`.
+/// harmless unless `dangerous`, and quick to get in.
 fn hurry(app: &mut App) {
     let mut rounds = app.world_mut().resource_mut::<RoundsConfig>();
     (rounds.first_break, rounds.break_between, rounds.speed) = (0.5, 0.5, 3.0);
-    app.world_mut().resource_mut::<ZombieConfig>().attack.damage = 0.0;
+    let mut zombies = app.world_mut().resource_mut::<ZombieConfig>();
+    zombies.attack.damage = 0.0;
+    // The boards should not take long either.
+    (zombies.tear_interval, zombies.climb_time) = (0.1, 0.4);
 }
 
 fn start_server(max_zombies: usize) -> (App, String) {
@@ -239,17 +243,19 @@ fn zombies_disappear_when_everyone_has_left() {
 fn solo_has_zombies_too() {
     let mut app = headless_client(GameMode::Solo, DevOptions { game: zombie_limit(1), ..default() });
     run_until(&mut [&mut app], "a zombie spawned", |apps| !zombies(apps[0]).is_empty());
-    let before = zombie_gap(&mut app);
+    let before = zombies(&mut app)[0];
     run_for(&mut [&mut app], Duration::from_secs(1));
     // Twice this fast would mean zombies are simulated twice per tick.
-    let approached = before - zombie_gap(&mut app);
-    assert!((1.0..4.0).contains(&approached), "came {approached} m closer in one second");
+    let walked = before.distance(zombies(&mut app)[0]);
+    assert!((1.0..4.0).contains(&walked), "walked {walked} m in one second");
 }
 
 /// Watches a walking zombie as drawn by the last app, on many more frames than
 /// there are ticks or server updates. Returns the share it stood still in.
 fn frozen_frames(apps: &mut [&mut App]) -> f32 {
     const FRAMES: u32 = 200;
+    // Slow enough to keep walking all the while, before it gets to a window.
+    apps[0].world_mut().resource_mut::<RoundsConfig>().speed = 1.0;
     let drawn = |apps: &mut [&mut App]| {
         let world = apps.last_mut().unwrap().world_mut();
         let mut zombies = world.query_filtered::<&Transform, With<Zombie>>();
@@ -397,6 +403,11 @@ fn shooting_responds_before_the_server_and_agrees_with_it() {
     assert_eq!(of_slot::<Loadout>(other, me), truth);
 }
 
+/// Whether a position is inside the outer walls, and not in a window.
+fn is_inside(at: Vec3) -> bool {
+    at.x.abs() < 16.0 && at.z.abs() < 8.0 && at.y < 0.95
+}
+
 /// Moves something on the server, as if it had walked there.
 fn put<F: bevy::ecs::query::QueryFilter>(server: &mut App, x: f32, z: f32) {
     let world = server.world_mut();
@@ -419,6 +430,9 @@ fn laggy_players_hit_what_they_see() {
     let apps = &mut [&mut server, &mut bait, &mut shooter];
     run_until(apps, "the shooter sees the zombie", |apps| {
         position::<With<Predicted>>(apps[2]).is_some() && !zombies(apps[2]).is_empty()
+    });
+    run_until(apps, "the zombie climbed in", |apps| {
+        zombies(apps[0]).iter().chain(&zombies(apps[2])).all(|zombie| is_inside(*zombie))
     });
     let me = my_slot(apps[2]);
     // The clocks of a new connection need a few seconds to settle.
@@ -764,4 +778,91 @@ fn firing_cuts_a_sprint_off_and_both_sides_agree_where_bullets_stray() {
     assert_eq!(of_slot::<Loadout>(apps[1], 0), truth);
     let ahead = PlayerLook::default();
     assert!(truth.bullet_direction(ahead).angle_between(Vec3::NEG_Z) > 1e-3);
+}
+
+/// What the server tells about a window.
+fn boards(app: &mut App, window: usize) -> u8 {
+    match_state(app).boards(window)
+}
+
+#[test]
+fn zombies_tear_the_boards_off_and_climb_in() {
+    let (mut server, address) = start_server(1);
+    let mut client = online(&address, DevOptions::default());
+    let apps = &mut [&mut server, &mut client];
+    run_until(apps, "a zombie spawned", |apps| !zombies(apps[1]).is_empty());
+    assert!(!is_inside(zombies(apps[0])[0]) && !is_inside(zombies(apps[1])[0]));
+    assert_eq!(match_state(apps[0]).torn, [0; WINDOWS.len()]);
+
+    // The boards go one by one, and nobody gets past the last one.
+    let (mut seen, mut highest) = (vec![BOARDS], 0.0f32);
+    run_until(apps, "the client sees it inside", |apps| {
+        let left = (0..WINDOWS.len()).map(|window| boards(apps[0], window)).min().unwrap();
+        if seen.last() != Some(&left) {
+            seen.push(left);
+        }
+        let at = zombies(apps[0])[0];
+        assert!(left == 0 || !is_inside(at));
+        highest = highest.max(at.y);
+        is_inside(zombies(apps[1])[0])
+    });
+    assert_eq!(seen, [5, 4, 3, 2, 1, 0]);
+    assert!((1.5..1.8).contains(&highest), "climbed {highest} m high");
+    assert_eq!(match_state(apps[1]).torn, match_state(apps[0]).torn);
+}
+
+#[test]
+fn players_repair_windows_but_cannot_leave_through_them() {
+    let (mut server, address) = start_server(0);
+    let mut builder = online(&address, DevOptions { lag_ms: 50, ..default() });
+    let mut other = online(&address, DevOptions::default());
+    take_controls(&mut builder);
+    let apps = &mut [&mut server, &mut builder, &mut other];
+    run_until(apps, "everyone sees both players", |apps| apps.iter_mut().all(|app| player_count(app) == 2));
+    let me = my_slot(apps[1]);
+    let world = apps[0].world_mut();
+    world.query::<&mut MatchState>().single_mut(world).unwrap().torn[0] = BOARDS;
+    run_until(apps, "everyone sees the open window", |apps| apps.iter_mut().all(|app| boards(app, 0) == 0));
+
+    let press = |app: &mut App, key, on: bool| {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        if on { keys.press(key) } else { keys.release(key) }
+    };
+    let at = |app: &mut App| of_slot::<avian3d::prelude::Position>(app, me).0;
+    // Jumping at the opening does not help: the sill is low enough, but there
+    // is a barrier.
+    let window = WINDOWS[0];
+    put_player(apps[0], me, window.at.x, -6.0);
+    run_for(apps, Duration::from_millis(300));
+    press(apps[1], KeyCode::KeyW, true);
+    press(apps[1], KeyCode::Space, true);
+    run_for(apps, Duration::from_secs(2));
+    press(apps[1], KeyCode::Space, false);
+    for app in &mut apps[..2] {
+        let z = at(app).z;
+        assert!((-7.7..-7.5).contains(&z), "stopped at z = {z}");
+    }
+    // Sliding along the wall, its pieces and the barrier are one surface.
+    put_player(apps[0], me, window.at.x - 2.0, -7.6);
+    let diagonal = PlayerLook::sanitized(-core::f32::consts::FRAC_PI_4, 0.0);
+    apps[1].world_mut().resource_mut::<LocalLook>().0 = diagonal;
+    run_for(apps, Duration::from_millis(1800));
+    press(apps[1], KeyCode::KeyW, false);
+    for app in &mut apps[..2] {
+        let slid = at(app).x - (window.at.x - 2.0);
+        assert!(slid > 4.0, "got stuck after {slid} m");
+    }
+
+    put_player(apps[0], me, window.at.x, -6.8);
+    apps[1].world_mut().resource_mut::<LocalLook>().0 = PlayerLook::default();
+    run_for(apps, Duration::from_millis(300));
+    let before = of_slot::<Tally>(apps[0], me).points;
+    press(apps[1], KeyCode::KeyF, true);
+    run_until(apps, "everyone sees it boarded up", |apps| {
+        apps.iter_mut().all(|app| boards(app, 0) == BOARDS)
+    });
+    press(apps[1], KeyCode::KeyF, false);
+    run_until(apps, "the builder is paid", |apps| {
+        of_slot::<Tally>(apps[1], me).points == before + 10 * BOARDS as u32
+    });
 }

@@ -8,4 +8,7 @@
     door: 750,
     pistol: (price: 200, ammo: 150),
     rifle: (price: 1000, ammo: 500),
+    // Each board put back on a window, which takes `interval` seconds. Nobody
+    // earns more than `max_per_round` this way in one round.
+    repair: (points: 10, max_per_round: 100, interval: 0.7),
 )

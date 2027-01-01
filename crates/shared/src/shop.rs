@@ -8,7 +8,7 @@ use crate::weapons::{AttackKind, Loadout, WeaponKind};
 use bevy::prelude::*;
 use serde::Deserialize;
 
-/// How close a player has to be to buy something.
+/// How close a player has to be to buy or repair something.
 const REACH: f32 = 2.2;
 
 #[derive(Resource, Deserialize, Clone, Debug)]
@@ -21,6 +21,18 @@ pub struct EconomyConfig {
     pub door: u32,
     pub pistol: WeaponPrices,
     pub rifle: WeaponPrices,
+    pub repair: RepairConfig,
+}
+
+/// Boarding up windows.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RepairConfig {
+    /// Points per board.
+    pub points: u32,
+    pub max_per_round: u32,
+    /// Seconds per board.
+    pub interval: f32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -66,6 +78,15 @@ pub struct Offer {
     pub price: u32,
 }
 
+/// Whether a player is close to something and turned towards it. `front` points
+/// away from the wall it is on, or is zero if it can be used from all sides.
+pub fn within_reach(at: Vec3, front: Vec3, position: Vec3, look: PlayerLook) -> bool {
+    let ahead = (Quat::from_rotation_y(look.yaw) * Vec3::NEG_Z).xz();
+    let to = (at - position).xz();
+    let in_front = front == Vec3::ZERO || to.dot(front.xz()) < 0.0;
+    in_front && to.length() <= REACH && to.normalize_or(ahead).dot(ahead) >= 0.5
+}
+
 /// What a player standing at `position` can buy right now, whether or not
 /// they can afford it. Nothing is ever offered twice: not an open door, nor
 /// ammo that is already full.
@@ -77,14 +98,9 @@ pub fn offer(
     economy: &EconomyConfig,
     weapons: &WeaponsConfig,
 ) -> Option<Offer> {
-    let ahead = (Quat::from_rotation_y(look.yaw) * Vec3::NEG_Z).xz();
     let station = STATIONS
         .iter()
-        .filter(|station| {
-            let to = (station.at - position).xz();
-            let in_front = station.front == Vec3::ZERO || to.dot(station.front.xz()) < 0.0;
-            in_front && to.length() <= REACH && to.normalize_or(ahead).dot(ahead) >= 0.5
-        })
+        .filter(|station| within_reach(station.at, station.front, position, look))
         .min_by(|a, b| a.at.distance(position).total_cmp(&b.at.distance(position)))?;
     let (goods, price) = match station.kind {
         StationKind::Door => (!door_open).then_some((Goods::Door, economy.door)),

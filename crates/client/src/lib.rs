@@ -6,6 +6,7 @@ pub mod net;
 #[cfg(target_family = "wasm")]
 pub mod web;
 
+mod boards;
 mod effects;
 mod hud;
 mod render;

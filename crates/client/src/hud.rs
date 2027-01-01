@@ -15,6 +15,7 @@ use shared::rounds::MatchState;
 use shared::shop::{EconomyConfig, Goods, offer};
 use shared::survival::{Life, SurvivalConfig, Vitals, revive_target};
 use shared::weapons::{Hands, Loadout, WeaponKind};
+use shared::windows::repair_target;
 use shared::zombie::Zombie;
 
 pub struct HudPlugin;
@@ -301,6 +302,7 @@ fn update_prompt(
     state: Query<&MatchState>,
     me: Query<(&Transform, &Loadout, &Tally, &Life), With<Predicted>>,
     others: Query<(&Transform, &Player, &Vitals, &Life), Without<Predicted>>,
+    zombies: Query<&Transform, With<Zombie>>,
     prompt: Single<(&mut Text, &mut TextColor), With<Prompt>>,
 ) {
     let (Ok(state), Ok((at, loadout, tally, life))) = (state.single(), me.single()) else { return };
@@ -320,6 +322,11 @@ fn update_prompt(
             done => {
                 format!("Helping player {} up   {:.0}%", player.slot + 1, done / survival.revive_time * 100.0)
             }
+        })
+        .or_else(|| {
+            let zombies = zombies.iter().map(|zombie| zombie.translation);
+            repair_target(at.translation, look.0, state, zombies)?;
+            Some("Hold [F]  Board up the window".into())
         })
     };
     if let Some(message) = message {

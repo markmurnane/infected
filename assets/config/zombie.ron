@@ -10,11 +10,13 @@
     // A swing starts when a player is in reach, and lands `windup` later if one
     // still is. Damage is out of the health in survival.ron.
     attack: (damage: 34.0, reach: 1.5, windup: 0.35, interval: 1.1),
+    // At a window, each zombie tears one board off this often.
+    tear_interval: 1.5,
+    // How long it takes to climb through once the boards are gone.
+    climb_time: 1.2,
     // How often each zombie picks the nearest player and a new path.
     repath_interval: 0.25,
     // Alive at once. A bigger round sends the rest in as others die.
     max_active: 24,
     spawn_interval: 1.0,
-    // Zombies keep this far from players when they appear, if they can.
-    min_spawn_distance: 6.0,
 )

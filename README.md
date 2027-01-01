@@ -5,7 +5,8 @@ in Rust. Bevy 0.20, avian3d 0.8, lightyear 0.31.
 
 **Status: milestone 5, the complete core loop.** Up to four players fight rounds of ever more, tougher and
 faster zombies, and spend the points they earn on a rifle, ammo and the door to
-the second room. Zombies hurt players, health comes back after a few seconds
+the second room. Zombies tear the boards off the windows and climb in, unless players
+keep boarding them up. Zombies hurt players, health comes back after a few seconds
 without a hit, and teammates can help each other up. The match ends when nobody is
 left standing.
 
@@ -30,8 +31,8 @@ cargo run -p client -- --server 127.0.0.1:5577 --room TEST
 ```
 
 Controls: click to capture the mouse, then WASD to move, Shift to sprint, Space to
-jump, left button to fire, right button (held) to aim, R to reload, V for melee, F to buy or (held) to help a
-teammate up, 1 / 2 or the wheel to switch weapon, Esc to release the mouse.
+jump, left button to fire, right button (held) to aim, R to reload, V for melee, F to buy or (held) to board
+up a window or help a teammate up, 1 / 2 or the wheel to switch weapon, Esc to release the mouse.
 
 ## Test it
 
@@ -71,22 +72,39 @@ game over.
 Only the server logic simulates zombies; clients receive and interpolate their
 positions. They walk on a navmesh built from the same boxes as the map
 (`crates/shared/src/map.rs`), so changing the map needs no extra step. It is built
-at startup and again when the door opens; until then no zombies appear in the
-second room. All ground is flat: zombies cannot climb onto crates.
+at startup and again when the door opens; until then no zombies come through the
+windows of the second room. All ground is flat: zombies cannot climb onto crates.
+
+## Windows
+
+Zombies appear outside and come in through windows in the outer walls. Each window
+has five boards. Zombies in front of it tear them off one at a time, and once they
+are gone climb through one by one. They also hit players who stand right behind
+a window. Bullets pass between the boards and through the openings, players do not.
+
+Holding F next to a damaged window puts back one board after another, and a tap
+puts back one. Each board pays a few points, up to a limit per player and round, so
+that the last zombie of a round cannot be used to earn points forever. Nothing can be
+put back while a zombie is climbing through. Damage stays from round to round.
+
+Windows are placed in `crates/shared/src/windows.rs`; the gaps in the walls and
+everything else follow from that. Times and points are in `zombie.ron`
+(`tear_interval`, `climb_time`) and `economy.ron` (`repair`). Zombies at a window
+are moved by `crates/server/src/windows.rs`, and by the navmesh once inside.
 
 ## Tuning
 
 | File | Contents |
 |---|---|
 | `rounds.ron` | Breaks, and how many zombies each round has, their health and speed |
-| `economy.ron` | Points for hits and kills, and all prices |
+| `economy.ron` | Points for hits, kills and repairs, and all prices |
 | `weapons.ron` | Damage, fire rate, ammo, reload times, melee |
 | `zombie.ron` | Zombie behaviour, attack, spawn rate and the limit of 24 at once |
 | `survival.ron` | Health, regeneration, bleeding out, revives |
 | `player.ron` | Movement |
 
 They are in `assets/config` and compiled in, so changes need a rebuild. Wall
-weapons, the door and spawn points are placed in `crates/shared/src/map.rs`.
+weapons and the door are placed in `crates/shared/src/map.rs`, windows in `windows.rs`.
 
 ## How shooting works
 

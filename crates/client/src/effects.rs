@@ -158,9 +158,13 @@ fn fade(time: Res<Time>, mut commands: Commands, mut effects: Query<(Entity, &mu
     }
 }
 
-/// Seconds since a zombie died.
 #[derive(Component)]
-struct Corpse(f32);
+struct Corpse {
+    /// Seconds since the zombie died.
+    age: f32,
+    /// How far it has to turn to lie on its back. More if it leaned forward.
+    turn: f32,
+}
 
 const CORPSE_SECONDS: f32 = 2.5;
 
@@ -174,10 +178,11 @@ fn leave_corpse(
         return;
     };
     // The pivot is at the feet, so that it can fall over.
-    let feet = at.translation - Vec3::Y * ZOMBIE_HEIGHT / 2.0;
+    let up = at.rotation * Vec3::Y;
+    let feet = at.translation - up * ZOMBIE_HEIGHT / 2.0;
     commands
         .spawn((
-            Corpse(0.0),
+            Corpse { age: 0.0, turn: FRAC_PI_2 + up.angle_between(Vec3::Y) },
             Transform::from_translation(feet).with_rotation(at.rotation),
             Visibility::default(),
         ))
@@ -193,14 +198,18 @@ fn fall_over(
     mut corpses: Query<(Entity, &mut Corpse, &mut Transform)>,
 ) {
     for (entity, mut corpse, mut transform) in &mut corpses {
-        let fallen = |age: f32| (age / 0.45).min(1.0).powi(2) * FRAC_PI_2;
-        let before = corpse.0;
-        corpse.0 += time.delta_secs();
-        transform.rotate_local_x(fallen(corpse.0) - fallen(before));
-        if corpse.0 > CORPSE_SECONDS - 1.0 {
+        let turn = corpse.turn;
+        let fallen = |age: f32| (age / 0.45).min(1.0).powi(2) * turn;
+        let before = corpse.age;
+        corpse.age += time.delta_secs();
+        transform.rotate_local_x(fallen(corpse.age) - fallen(before));
+        if corpse.age > CORPSE_SECONDS - 1.0 {
             transform.translation.y -= time.delta_secs();
+        } else if transform.translation.y > 0.0 {
+            // It was climbing through a window.
+            transform.translation.y = (transform.translation.y - 3.0 * time.delta_secs()).max(0.0);
         }
-        if corpse.0 > CORPSE_SECONDS {
+        if corpse.age > CORPSE_SECONDS {
             commands.entity(entity).despawn();
         }
     }

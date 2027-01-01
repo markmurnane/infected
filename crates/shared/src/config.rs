@@ -35,10 +35,11 @@ pub struct ZombieConfig {
     pub turn_speed: f32,
     pub stop_distance: f32,
     pub attack: AttackConfig,
+    pub tear_interval: f32,
+    pub climb_time: f32,
     pub repath_interval: f32,
     pub max_active: usize,
     pub spawn_interval: f32,
-    pub min_spawn_distance: f32,
 }
 
 #[derive(Deserialize, Clone, Debug)]

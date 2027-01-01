@@ -10,6 +10,7 @@ mod nav;
 mod rounds;
 mod shop;
 mod survival;
+mod windows;
 mod zombies;
 
 use avian3d::prelude::*;
@@ -105,7 +106,7 @@ fn spawn_player(
         Player { slot },
         PlayerLook::default(),
         survival::new_life(slot, &weapons, &survival),
-        start_tally(&options, &economy),
+        (start_tally(&options, &economy), windows::Repairs::default()),
         ActionState::<PlayerInput>::default(),
         Rotation::default(),
         player_physics(),

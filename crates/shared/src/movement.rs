@@ -19,6 +19,9 @@ pub const EYE_OFFSET: f32 = 0.7;
 const GROUND_PROBE: f32 = 0.05;
 const MIN_GROUND_NORMAL_Y: f32 = 0.7;
 
+/// What players cannot move through.
+const SOLID: [GameLayer; 2] = [GameLayer::World, GameLayer::Barrier];
+
 pub fn player_collider() -> Collider {
     Collider::capsule(PLAYER_RADIUS, PLAYER_HEIGHT - 2.0 * PLAYER_RADIUS)
 }
@@ -33,7 +36,7 @@ pub fn player_physics() -> impl Bundle {
         player_collider(),
         // Players do not block each other: remote players are shown slightly in
         // the past, so colliding with them would cause mispredictions.
-        CollisionLayers::new(GameLayer::Player, [GameLayer::World]),
+        CollisionLayers::new(GameLayer::Player, SOLID),
     )
 }
 
@@ -152,7 +155,7 @@ pub fn move_players(
 }
 
 fn simulate(m: &mut Move, mover: &MoveAndSlide, config: &PlayerConfig, time: &Time) {
-    let filter = SpatialQueryFilter::from_mask(GameLayer::World);
+    let filter = SpatialQueryFilter::from_mask(SOLID);
     let slide = MoveAndSlideConfig::default();
     // Moving upwards means a jump just started, even if the floor is close.
     let grounded = m.velocity.y <= 0.01

@@ -1,6 +1,7 @@
 //! Zombies hurting players, and players recovering, helping each other up or
 //! dying.
 
+use crate::windows::Entering;
 use crate::zombies::ZombieSystems;
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -62,7 +63,8 @@ enum Swing {
 }
 
 impl Claws {
-    fn step(&mut self, in_reach: bool, config: &ZombieConfig, dt: f32) -> Swing {
+    /// Swings `interval` apart for as long as something is in reach.
+    fn step(&mut self, in_reach: bool, interval: f32, windup: f32, dt: f32) -> Swing {
         self.wait -= dt;
         if let Some(left) = &mut self.lands_in {
             *left -= dt;
@@ -71,28 +73,31 @@ impl Claws {
                 return Swing::Lands;
             }
         } else if in_reach && self.wait <= 0.0 {
-            self.lands_in = Some(config.attack.windup);
-            self.wait = config.attack.interval;
+            self.lands_in = Some(windup);
+            self.wait = interval;
             return Swing::Starts;
         }
         Swing::None
     }
 }
 
-/// Swings at the nearest player in reach. The swing lands a moment later, on
-/// whoever is still there.
+/// Swings at the nearest player in reach, even through a window, or else at the
+/// boards. The swing lands a moment later, on whoever is still there.
 fn attack_players(
     time: Res<Time>,
     config: Res<ZombieConfig>,
     survival: Res<SurvivalConfig>,
     space: SpatialQuery,
-    mut zombies: Query<(&Position, &mut Claws, &mut Swings), With<Zombie>>,
+    mut state: Single<&mut MatchState>,
+    mut zombies: Query<(&Position, &mut Claws, &mut Swings, Option<&Entering>), With<Zombie>>,
     mut players: Query<(Entity, &Position, &mut Life, &mut Vitals, &mut SinceHit), With<Player>>,
 ) {
-    for (zombie, mut claws, mut swings) in &mut zombies {
+    let anyone = players.iter().any(|(_, _, life, ..)| *life == Life::Up);
+    for (zombie, mut claws, mut swings, entering) in &mut zombies {
+        let busy = entering.is_some_and(Entering::is_climbing);
         let victim = players
             .iter()
-            .filter(|(_, _, life, ..)| **life == Life::Up)
+            .filter(|(_, _, life, ..)| !busy && **life == Life::Up)
             .map(|(player, at, ..)| (player, at.0, at.xz().distance(zombie.xz())))
             .filter(|(_, at, gap)| *gap <= config.attack.reach && (at.y - zombie.y).abs() < 2.0)
             // Heads are above crates, but not above walls.
@@ -101,7 +106,12 @@ fn attack_players(
             })
             .min_by(|(.., a), (.., b)| a.total_cmp(b))
             .map(|(player, ..)| player);
-        match claws.step(victim.is_some(), &config, time.delta_secs()) {
+        let boarded = entering
+            .and_then(|entering| entering.tears_at(zombie.xz()))
+            .filter(|window| anyone && victim.is_none() && state.boards(*window) > 0);
+        let interval = if victim.is_some() { config.attack.interval } else { config.tear_interval };
+        let in_reach = victim.is_some() || boarded.is_some();
+        match claws.step(in_reach, interval, config.attack.windup, time.delta_secs()) {
             Swing::None => {}
             Swing::Starts => swings.0 = swings.0.wrapping_add(1),
             Swing::Lands => {
@@ -109,6 +119,8 @@ fn attack_players(
                     victim.and_then(|victim| players.get_mut(victim).ok())
                 {
                     hurt(&mut life, &mut vitals, &mut since, config.attack.damage, &survival);
+                } else if let Some(window) = boarded {
+                    state.torn[window] += 1;
                 }
             }
         }
@@ -308,7 +320,7 @@ mod tests {
         let mut claws = Claws::default();
         let mut times = |swing| {
             (0..(3.0 * config.attack.interval / DT) as u32)
-                .filter(|_| claws.step(true, &config, DT) == swing)
+                .filter(|_| claws.step(true, config.attack.interval, config.attack.windup, DT) == swing)
                 .map(|tick| tick as f32 * DT)
                 .collect::<Vec<_>>()
         };
@@ -317,7 +329,10 @@ mod tests {
         assert!((lands[1] - lands[0] - config.attack.interval).abs() < 0.05, "{lands:?}");
         // Nobody in reach, no swings.
         let mut idle = Claws::default();
-        assert!((0..500).all(|_| idle.step(false, &config, DT) == Swing::None));
+        assert!(
+            (0..500)
+                .all(|_| idle.step(false, config.attack.interval, config.attack.windup, DT) == Swing::None)
+        );
     }
 
     fn lives(players: &[Life]) -> (World, Vec<Entity>) {

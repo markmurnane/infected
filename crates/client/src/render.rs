@@ -1,5 +1,6 @@
 //! Placeholder art: boxes and capsules.
 
+use crate::boards::{move_boards, spawn_boards};
 use crate::input::LocalLook;
 use avian3d::prelude::*;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -8,7 +9,7 @@ use core::f32::consts::FRAC_PI_2;
 use lightyear::prelude::*;
 use shared::GameLayer;
 use shared::config::{WeaponsConfig, ZombieConfig};
-use shared::map::{MapBox, STATIONS, StationKind, Surface, ZOMBIE_SPAWNS};
+use shared::map::{MapBox, STATIONS, StationKind, Surface};
 use shared::movement::{EYE_OFFSET, PLAYER_HEIGHT, PLAYER_RADIUS};
 use shared::protocol::{Player, PlayerLook};
 use shared::survival::Life;
@@ -21,7 +22,7 @@ impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ClearColor(Color::srgb(0.05, 0.06, 0.09)));
         app.insert_resource(GlobalAmbientLight { brightness: 250.0, ..default() });
-        app.add_systems(Startup, (setup, mark_zombie_spawns, hang_wall_weapons));
+        app.add_systems(Startup, (setup, hang_wall_weapons, spawn_boards));
         app.init_resource::<ZombieArt>();
         app.add_systems(
             Update,
@@ -33,6 +34,7 @@ impl Plugin for RenderPlugin {
                 show_who_needs_help,
                 add_zombie_bodies,
                 swing_zombie_arms,
+                move_boards,
             ),
         );
         app.add_systems(
@@ -95,7 +97,9 @@ fn add_map_meshes(
     for (entity, b) in &boxes {
         let color = match b.surface {
             Surface::Floor => Color::srgb(0.30, 0.32, 0.35),
+            Surface::Ground => Color::srgb(0.10, 0.12, 0.09),
             Surface::Wall => Color::srgb(0.45, 0.47, 0.52),
+            Surface::WindowFrame => Color::srgb(0.38, 0.30, 0.22),
             Surface::DoorFrame => Color::srgb(0.75, 0.55, 0.15),
             Surface::Door => Color::srgb(0.50, 0.20, 0.12),
             Surface::Crate => Color::srgb(0.55, 0.42, 0.28),
@@ -303,22 +307,6 @@ fn hang_wall_weapons(
                 ));
             }
         });
-    }
-}
-
-fn mark_zombie_spawns(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let mesh = meshes.add(Cuboid::new(1.4, 0.02, 1.4));
-    let material = materials.add(Color::srgb(0.35, 0.08, 0.08));
-    for at in ZOMBIE_SPAWNS {
-        commands.spawn((
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(material.clone()),
-            Transform::from_translation(at),
-        ));
     }
 }
 

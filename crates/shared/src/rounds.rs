@@ -1,5 +1,6 @@
 //! How hard each round is. See `assets/config/rounds.ron`.
 
+use crate::windows::{BOARDS, WINDOWS};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,15 @@ pub struct MatchState {
     pub door_open: bool,
     /// Everyone is dead. The rest stays as it was, to look back at.
     pub over: bool,
+    /// Boards missing from each window.
+    pub torn: [u8; WINDOWS.len()],
+}
+
+impl MatchState {
+    /// Boards left on a window.
+    pub fn boards(&self, window: usize) -> u8 {
+        BOARDS.saturating_sub(self.torn[window])
+    }
 }
 
 #[derive(Resource, Deserialize, Clone, Debug)]

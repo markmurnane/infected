@@ -68,17 +68,20 @@ mod tests {
     use super::*;
     use crate::rounds::nav_for;
     use shared::MAX_PLAYERS;
-    use shared::map::{STATIONS, StationKind, ZOMBIE_SPAWNS, boxes, spawn_point};
+    use shared::map::{STATIONS, StationKind, boxes, spawn_point};
+    use shared::windows::WINDOWS;
 
     #[test]
-    fn every_zombie_spawn_reaches_every_player_spawn() {
+    fn every_window_leads_to_every_player_spawn_but_not_outside() {
         let nav = NavMap::build(&boxes());
-        for from in ZOMBIE_SPAWNS {
+        for window in WINDOWS {
+            let from = window.inside();
+            assert!(!nav.contains(window.outside()));
             for slot in 0..MAX_PLAYERS as u8 {
                 let to = spawn_point(slot).xz();
-                assert!(nav.contains(from.xz()) && nav.contains(to));
-                let route = nav.route(from.xz(), to).unwrap_or_else(|| panic!("no route {from} -> {to}"));
-                assert!(route.length >= from.xz().distance(to) - 0.01);
+                assert!(nav.contains(from) && nav.contains(to));
+                let route = nav.route(from, to).unwrap_or_else(|| panic!("no route {from} -> {to}"));
+                assert!(route.length >= from.distance(to) - 0.01);
                 assert!(route.corners.last().unwrap().distance(to) < 0.01);
             }
         }

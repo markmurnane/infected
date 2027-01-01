@@ -75,6 +75,6 @@ pub fn publish_stats(
     });
     let stats_json = json!({ "fps": fps, "rtt": rtt, "players": players, "zombies": zombies, "me": me,
         "prompt": prompt, "round": state.map(|s| s.round), "left": state.map(|s| s.zombies_left), "door": state.map(|s| s.door_open),
-        "over": state.map(|s| s.over), "aim": stance.aim, "run": stance.run, "zoom": stance.zoom, "fov": stance.fov.to_degrees() });
+        "over": state.map(|s| s.over), "torn": state.map(|s| s.torn), "aim": stance.aim, "run": stance.run, "zoom": stance.zoom, "fov": stance.fov.to_degrees() });
     stats(&stats_json.to_string());
 }

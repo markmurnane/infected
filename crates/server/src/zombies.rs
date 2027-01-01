@@ -6,6 +6,7 @@ use crate::combat::{Health, Trail};
 use crate::nav::NavMap;
 use crate::rounds::{RoundClock, nav_for};
 use crate::survival::Claws;
+use crate::windows::{Entering, enter, repair};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use core::f32::consts::{PI, TAU};
@@ -14,11 +15,14 @@ use rand::rngs::SmallRng;
 use rand::seq::IteratorRandom;
 use rand::{Rng, RngExt};
 use shared::config::ZombieConfig;
-use shared::map::ZOMBIE_SPAWNS;
 use shared::protocol::Player;
 use shared::rounds::{MatchState, RoundsConfig};
 use shared::survival::Life;
+use shared::windows::WINDOWS;
 use shared::zombie::{Swings, ZOMBIE_HEIGHT, ZOMBIE_RADIUS, Zombie};
+
+/// The most a zombie can be moved by others getting in its way, in m/s.
+const PUSH_SPEED: f32 = 8.0;
 
 /// Everything that moves zombies.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
@@ -34,7 +38,10 @@ impl Plugin for ZombiePlugin {
         app.insert_resource(Spawner { limit, wait: 0.0, rng: rand::make_rng() });
         app.insert_resource(config);
         app.insert_resource(nav_for(false));
-        app.add_systems(FixedUpdate, (spawn_zombies, choose_routes, walk).chain().in_set(ZombieSystems));
+        app.add_systems(
+            FixedUpdate,
+            (spawn_zombies, choose_routes, walk, enter, repair).chain().in_set(ZombieSystems),
+        );
     }
 }
 
@@ -48,9 +55,9 @@ struct Spawner {
 
 /// Server-only state of one zombie.
 #[derive(Component)]
-struct Brain {
-    speed: f32,
-    yaw: f32,
+pub struct Brain {
+    pub speed: f32,
+    pub yaw: f32,
     target: Option<Entity>,
     /// Corners still to visit, in reverse: the last one is next, the first one
     /// is the target.
@@ -103,7 +110,7 @@ fn spawn_zombies(
     let players = standing(&players);
     let zombies: Vec<Vec2> = zombies.iter().map(|p| p.xz()).collect();
     // With every point taken, this tries again next tick.
-    let Some(at) = choose_spawn(&players, &zombies, &nav, config.min_spawn_distance, &mut spawner.rng) else {
+    let Some((window, at)) = choose_spawn(&players, &zombies, &nav, &mut spawner.rng) else {
         return;
     };
     spawner.wait = config.spawn_interval;
@@ -113,32 +120,28 @@ fn spawn_zombies(
         zombie(at, rounds.zombie_speed(state.round) * (1.0 + variation)),
         Health(rounds.zombie_health(state.round)),
         Trail::default(),
-        (Claws::default(), Swings::default()),
+        (Claws::default(), Swings::default(), Entering::new(window)),
         Replicate::to_clients(NetworkTarget::All),
         InterpolationTarget::to_clients(NetworkTarget::All),
     ));
 }
 
-/// A random free spawn point from which some player can be reached, so nothing
-/// appears behind a closed door. Points near players are only used if there
-/// are no others: otherwise players could stop a round by spreading out.
+/// A random free spawn point outside a window from which some player can be
+/// reached, so nothing comes in behind a closed door.
 fn choose_spawn(
     players: &[Vec2],
     zombies: &[Vec2],
     nav: &NavMap,
-    min_distance: f32,
     rng: &mut impl Rng,
-) -> Option<Vec2> {
+) -> Option<(usize, Vec2)> {
     let players: Vec<Vec2> = players.iter().filter_map(|at| nav.closest(*at)).collect();
-    let gap = |at: &Vec2| players.iter().map(|p| p.distance(*at)).fold(f32::INFINITY, f32::min);
-    let usable: Vec<Vec2> = ZOMBIE_SPAWNS
+    WINDOWS
         .iter()
-        .map(|spawn| spawn.xz())
-        .filter(|at| zombies.iter().all(|z| z.distance(*at) >= ZOMBIE_RADIUS * 2.0))
-        .filter(|at| players.iter().any(|p| nav.route(*at, *p).is_some()))
-        .collect();
-    let far = usable.iter().copied().filter(|at| gap(at) >= min_distance).choose(rng);
-    far.or_else(|| usable.iter().copied().max_by(|a, b| gap(a).total_cmp(&gap(b))))
+        .enumerate()
+        .filter(|(_, window)| players.iter().any(|p| nav.route(window.inside(), *p).is_some()))
+        .flat_map(|(index, window)| window.spawns().map(|at| (index, at)))
+        .filter(|(_, at)| zombies.iter().all(|z| z.distance(*at) >= ZOMBIE_RADIUS * 2.0))
+        .choose(rng)
 }
 
 /// Where the players are that zombies care about.
@@ -152,7 +155,7 @@ fn choose_routes(
     config: Res<ZombieConfig>,
     nav: Res<NavMap>,
     players: Query<(Entity, &Position, &Life), With<Player>>,
-    mut zombies: Query<(&Position, &mut Brain)>,
+    mut zombies: Query<(&Position, &mut Brain), Without<Entering>>,
 ) {
     let mut reachable: Option<Vec<(Entity, Vec2)>> = None;
     for (position, mut brain) in &mut zombies {
@@ -190,7 +193,10 @@ fn walk(
     config: Res<ZombieConfig>,
     nav: Res<NavMap>,
     players: Query<(&Position, &Life), (With<Player>, Without<Brain>)>,
-    mut zombies: Query<(&mut Brain, &mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity)>,
+    mut zombies: Query<
+        (&mut Brain, &mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity),
+        Without<Entering>,
+    >,
 ) {
     let dt = time.delta_secs();
     if dt == 0.0 {
@@ -209,20 +215,40 @@ fn walk(
     let players = standing(&players);
     push_apart(&mut next, &players, config.stop_distance);
 
-    for (((mut brain, mut position, mut rotation, mut velocity, mut spin), to), direction) in
+    for (((mut brain, position, rotation, velocity, spin), to), direction) in
         zombies.iter_mut().zip(next).zip(facing)
     {
         let from = position.xz();
-        // Being pushed must not move anyone into a wall.
+        // Nobody is pushed aside in an instant, like when climbing in right in
+        // front of a player, nor into a wall.
+        let to = from + (to - from).clamp_length_max(PUSH_SPEED * dt);
         let to = nav.closest(to).unwrap_or(from);
         let turn = turn_towards(brain.yaw, direction, config.turn_speed * dt);
         brain.yaw = (brain.yaw + turn).rem_euclid(TAU);
-        let moved = (to - from) / dt;
-        position.set_if_neq(Position(on_ground(to)));
-        rotation.set_if_neq(Rotation(Quat::from_rotation_y(brain.yaw)));
-        velocity.set_if_neq(LinearVelocity(Vec3::new(moved.x, 0.0, moved.y)));
-        spin.set_if_neq(AngularVelocity(Vec3::Y * (turn / dt)));
+        place(on_ground(to), Quat::from_rotation_y(brain.yaw), dt, (position, rotation, velocity, spin));
     }
+}
+
+/// Moves a zombie's body. Clients interpolate with the velocities.
+pub fn place(
+    to: Vec3,
+    facing: Quat,
+    dt: f32,
+    (mut position, mut rotation, mut velocity, mut spin): (
+        Mut<Position>,
+        Mut<Rotation>,
+        Mut<LinearVelocity>,
+        Mut<AngularVelocity>,
+    ),
+) {
+    velocity.set_if_neq(LinearVelocity((to - position.0) / dt));
+    let turned = facing * rotation.0.inverse();
+    // The same rotation the short way round.
+    let turned = if turned.w < 0.0 { -turned } else { turned };
+    let turning = if facing == rotation.0 { Vec3::ZERO } else { turned.to_scaled_axis() / dt };
+    spin.set_if_neq(AngularVelocity(turning));
+    position.set_if_neq(Position(to));
+    rotation.set_if_neq(Rotation(facing));
 }
 
 /// One tick of walking, ignoring other bodies. Returns the new position and
@@ -265,7 +291,7 @@ fn follow(mut at: Vec2, corners: &mut Vec<Vec2>, mut distance: f32) -> Vec2 {
 
 /// Moves overlapping zombies away from each other, and keeps them `clearance`
 /// away from players even when the crowd behind them pushes.
-fn push_apart(zombies: &mut [Vec2], players: &[Vec2], clearance: f32) {
+pub fn push_apart(zombies: &mut [Vec2], players: &[Vec2], clearance: f32) {
     // Direction from b to a, even if they are in exactly the same place.
     let away = |a: Vec2, b: Vec2, i: usize| (a - b).try_normalize().unwrap_or(Vec2::from_angle(i as f32));
     // A few rounds, because pushing one pair apart can squeeze another.
@@ -293,7 +319,7 @@ fn push_apart(zombies: &mut [Vec2], players: &[Vec2], clearance: f32) {
 }
 
 /// How far to turn this tick, at most `limit`. Yaw 0 faces -Z.
-fn turn_towards(yaw: f32, direction: Vec2, limit: f32) -> f32 {
+pub fn turn_towards(yaw: f32, direction: Vec2, limit: f32) -> f32 {
     if direction == Vec2::ZERO {
         return 0.0;
     }
@@ -424,30 +450,23 @@ mod tests {
     }
 
     #[test]
-    fn spawns_avoid_players_and_occupied_points() {
-        let (mut rng, nav) = (SmallRng::seed_from_u64(1), nav_for(true));
-        let player = Vec2::new(-14.0, 6.0);
-        for _ in 0..100 {
-            let at = choose_spawn(&[player], &[], &nav, 6.0, &mut rng).unwrap();
-            assert!(at.distance(player) >= 6.0);
-        }
-        let all: Vec<Vec2> = ZOMBIE_SPAWNS.iter().map(|s| s.xz()).collect();
-        assert_eq!(choose_spawn(&[player], &all, &nav, 6.0, &mut rng), None);
-        assert_eq!(choose_spawn(&[player], &all[1..], &nav, 6.0, &mut rng), Some(all[0]));
-        // Players near every point cannot stop zombies from coming.
-        let far = choose_spawn(&all, &[], &nav, 6.0, &mut rng);
-        assert!(far.is_some());
-    }
-
-    #[test]
-    fn nothing_spawns_behind_the_closed_door() {
+    fn zombies_come_through_free_windows_of_open_rooms() {
         let mut rng = SmallRng::seed_from_u64(1);
-        let player = Vec2::new(-8.0, 0.0);
-        let mut seen_east = |nav: &NavMap| {
-            (0..200).any(|_| choose_spawn(&[player], &[], nav, 6.0, &mut rng).unwrap().x > 0.0)
+        let player = Vec2::new(-14.0, 6.0);
+        let mut windows = |nav: &NavMap| {
+            let chosen = (0..300).map(|_| choose_spawn(&[player], &[], nav, &mut rng).unwrap().0);
+            chosen.collect::<std::collections::BTreeSet<_>>()
         };
-        assert!(!seen_east(&nav_for(false)));
-        assert!(seen_east(&nav_for(true)));
+        let all: Vec<usize> = (0..WINDOWS.len()).collect();
+        let west: Vec<usize> = all.iter().copied().filter(|i| WINDOWS[*i].at.x < 0.0).collect();
+        assert!(windows(&nav_for(true)).into_iter().eq(all));
+        // Nothing comes in behind the closed door.
+        assert!(windows(&nav_for(false)).into_iter().eq(west));
+
+        let nav = nav_for(true);
+        let taken: Vec<Vec2> = WINDOWS.iter().flat_map(|window| window.spawns()).collect();
+        assert_eq!(choose_spawn(&[player], &taken, &nav, &mut rng), None);
+        assert_eq!(choose_spawn(&[player], &taken[1..], &nav, &mut rng), Some((0, taken[0])));
     }
 
     #[test]

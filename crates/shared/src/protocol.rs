@@ -10,7 +10,7 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// Identifies incompatible builds: bump it when the protocol changes.
-pub const PROTOCOL_ID: u64 = 9;
+pub const PROTOCOL_ID: u64 = 10;
 
 /// A player character. `slot` is 0..MAX_PLAYERS and picks the colour.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +79,7 @@ pub struct PlayerInput {
     pub melee: bool,
     /// Buy what is in reach, or start a new match.
     pub interact: bool,
-    /// Keep helping a downed player up.
+    /// Keep helping a downed player up, or boarding up a window.
     pub interact_held: bool,
     pub select: Option<WeaponKind>,
     pub yaw: f32,

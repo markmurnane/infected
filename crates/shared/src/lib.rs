@@ -10,6 +10,7 @@ pub mod rounds;
 pub mod shop;
 pub mod survival;
 pub mod weapons;
+pub mod windows;
 pub mod zombie;
 
 use avian3d::prelude::*;
@@ -35,6 +36,8 @@ pub enum GameLayer {
     #[default]
     World,
     Player,
+    /// Keeps players in, but nothing else: bullets and zombies pass.
+    Barrier,
 }
 
 /// Simulation shared by every mode. Add it after lightyear's plugins.
