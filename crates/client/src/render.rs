@@ -1,9 +1,12 @@
 //! Placeholder art: boxes and capsules.
 
 use crate::boards::{move_boards, spawn_boards};
+use crate::effects::EffectArt;
+use crate::hospital;
 use crate::input::LocalLook;
+use crate::props::furnish;
+use crate::textures::textured;
 use avian3d::prelude::*;
-use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 use core::f32::consts::FRAC_PI_2;
 use lightyear::prelude::*;
@@ -20,14 +23,17 @@ pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(ClearColor(Color::srgb(0.05, 0.06, 0.09)));
-        app.insert_resource(GlobalAmbientLight { brightness: 250.0, ..default() });
-        app.add_systems(Startup, (setup, hang_wall_weapons, spawn_boards));
+        #[cfg(target_family = "wasm")]
+        app.add_systems(
+            PostUpdate,
+            crate::web::move_free_camera.after(follow_local_player).before(TransformSystems::Propagate),
+        );
+        app.add_systems(Startup, (setup, hang_wall_weapons, spawn_boards, hospital::build, furnish));
         app.init_resource::<ZombieArt>();
         app.add_systems(
             Update,
             (
-                add_map_meshes,
+                add_door_mesh,
                 add_remote_bodies,
                 pose_remote_bodies,
                 pose_remote_weapons,
@@ -77,41 +83,43 @@ struct Beacon {
 pub fn setup(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
-        // The default tonemapper needs lookup tables that would grow the download.
-        Tonemapping::Reinhard,
+        crate::lighting::film(),
         Projection::Perspective(PerspectiveProjection { fov: crate::view::FOV, near: 0.05, ..default() }),
-        Transform::from_xyz(0.0, 18.0, 16.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-    commands.spawn((
-        DirectionalLight { illuminance: 6_000.0, ..default() },
-        Transform::from_xyz(4.0, 10.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(-15.0, 2.2, 3.0).looking_at(Vec3::new(-6.0, 1.0, -2.0), Vec3::Y),
     ));
 }
 
-fn add_map_meshes(
+/// Everything else in the map is drawn by `hospital` and `props`.
+fn add_door_mesh(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
+    assets: Res<AssetServer>,
+    art: Res<EffectArt>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     boxes: Query<(Entity, &MapBox), Added<MapBox>>,
 ) {
-    for (entity, b) in &boxes {
-        let color = match b.surface {
-            Surface::Floor => Color::srgb(0.30, 0.32, 0.35),
-            Surface::Ground => Color::srgb(0.10, 0.12, 0.09),
-            Surface::Wall => Color::srgb(0.45, 0.47, 0.52),
-            Surface::WindowFrame => Color::srgb(0.38, 0.30, 0.22),
-            Surface::DoorFrame => Color::srgb(0.75, 0.55, 0.15),
-            Surface::Door => Color::srgb(0.50, 0.20, 0.12),
-            Surface::Crate => Color::srgb(0.55, 0.42, 0.28),
+    for (entity, b) in boxes.iter().filter(|(_, b)| b.surface == Surface::Door) {
+        let metal = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.8, 0.85, 0.8),
+            // Full metal has nothing to reflect here and would be black.
+            metallic: 0.2,
+            normal_map_texture: None,
+            ..textured(&assets, "rusty_metal_sheet")
+        });
+        let part = |material: &Handle<StandardMaterial>, size: Vec3, at: Vec3| {
+            let place = Transform::from_translation(at).with_scale(size);
+            (Mesh3d(art.cube.clone()), MeshMaterial3d(material.clone()), place)
         };
-        commands.entity(entity).insert((
-            Mesh3d(meshes.add(Cuboid::from_size(b.size))),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: color,
-                perceptual_roughness: 0.9,
-                ..default()
-            })),
-        ));
+        commands.entity(entity).insert(Visibility::default()).with_children(|door| {
+            for side in [-1.0, 1.0] {
+                let wing = Vec3::new(b.size.x * 0.6, b.size.y, b.size.z / 2.0 - 0.012);
+                door.spawn(part(&metal, wing, Vec3::Z * side * b.size.z / 4.0));
+                // A bar to push, and a plate against kicks, on both faces.
+                let bar = Vec3::new(b.size.x, 0.05, 0.8);
+                door.spawn(part(&art.metal, bar, Vec3::new(0.0, -0.1, side * 0.62)));
+                let plate = Vec3::new(b.size.x * 0.7, 0.28, 1.1);
+                door.spawn(part(&art.metal, plate, Vec3::new(0.0, -0.95, side * 0.62)));
+            }
+        });
     }
 }
 
@@ -273,12 +281,22 @@ pub fn spawn_zombie_body(root: &mut ChildSpawnerCommands, art: &ZombieArt) {
 /// A pale board with the outline of the weapon that is sold there.
 fn hang_wall_weapons(
     mut commands: Commands,
+    assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let cube = meshes.add(Cuboid::from_length(1.0));
-    let board = materials.add(Color::srgb(0.80, 0.78, 0.68));
-    let outline = materials.add(Color::srgb(0.10, 0.11, 0.13));
+    let board = materials.add(StandardMaterial {
+        normal_map_texture: None,
+        base_color: Color::srgb(0.6, 0.6, 0.55),
+        ..textured(&assets, "old_planks_02")
+    });
+    // Chalk, easy to find in the dark.
+    let outline = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.85, 0.85, 0.80),
+        emissive: LinearRgba::rgb(0.20, 0.20, 0.17),
+        ..default()
+    });
     for station in STATIONS {
         let StationKind::WallWeapon(kind) = station.kind else { continue };
         // Size and centre of each part, to the right and up on the board.

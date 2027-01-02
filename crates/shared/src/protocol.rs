@@ -10,7 +10,7 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// Identifies incompatible builds: bump it when the protocol changes.
-pub const PROTOCOL_ID: u64 = 10;
+pub const PROTOCOL_ID: u64 = 11;
 
 /// A player character. `slot` is 0..MAX_PLAYERS and picks the colour.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

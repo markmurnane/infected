@@ -8,6 +8,10 @@
 <link data-trunk rel="rust" href="crates/client/Cargo.toml" data-bin="infected"
       data-cargo-profile-release="wasm-release" data-wasm-opt="s"
       data-wasm-opt-params="--all-features --strip-debug">
+<link data-trunk rel="copy-dir" href="assets/models" data-target-path="assets/models">
+<link data-trunk rel="copy-dir" href="assets/textures" data-target-path="assets/textures">
+<link data-trunk rel="copy-dir" href="assets/stains" data-target-path="assets/stains">
+<link data-trunk rel="copy-file" href="assets/lightmap.png" data-target-path="assets">
 <style>
   html, body { margin: 0; height: 100%; background: #0d0f14; color: #e6e8ec; font: 15px system-ui, sans-serif; overflow: hidden; }
   #stage { position: fixed; inset: 0; }
@@ -64,6 +68,9 @@
   // Called by the game.
   window.infected = {
     pointerLocked: () => document.pointerLockElement === canvas,
+    // Development: set to [x, y, z, yaw, pitch] to look from there instead.
+    camera: undefined,
+    freeCamera: () => window.infected.camera,
     stats: json => { window.infected.latest = JSON.parse(json); },
     connectionFailed: message => {
       over = true;

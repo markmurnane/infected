@@ -124,8 +124,9 @@ mod tests {
     fn a_held_button_buys_a_weapon_but_no_needless_ammo() {
         let (mut world, [player, other], _) = world(5000);
         world.despawn(other);
-        // In front of the rifle, still looking towards +X.
-        world.get_mut::<Position>(player).unwrap().0 = Vec3::new(6.5, 0.9, -0.5);
+        // In front of the rifle, looking towards -Z.
+        world.get_mut::<Position>(player).unwrap().0 = Vec3::new(6.9, 0.9, -0.5);
+        world.get_mut::<ActionState<PlayerInput>>(player).unwrap().0.yaw = 0.0;
         for _ in 0..10 {
             world.run_system_cached(sell).unwrap();
         }

@@ -21,6 +21,8 @@ extern "C" {
     fn connection_failed(message: &str);
     #[wasm_bindgen(js_namespace = ["window", "infected"], js_name = stats)]
     fn stats(json: &str);
+    #[wasm_bindgen(js_namespace = ["window", "infected"], js_name = freeCamera)]
+    fn free_camera() -> Option<Vec<f32>>;
 }
 
 #[wasm_bindgen]
@@ -45,6 +47,14 @@ pub fn report_status(status: Res<ConnectionStatus>) {
         && let ConnectionStatus::Failed(message) = &*status
     {
         connection_failed(message);
+    }
+}
+
+/// Lets a script look at any place in the map.
+pub fn move_free_camera(mut camera: Single<&mut Transform, With<Camera3d>>) {
+    if let Some([x, y, z, yaw, pitch]) = free_camera().as_deref() {
+        let turn = Quat::from_euler(EulerRot::YXZ, *yaw, *pitch, 0.0);
+        **camera = Transform::from_xyz(*x, *y, *z).with_rotation(turn);
     }
 }
 

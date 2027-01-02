@@ -405,7 +405,7 @@ fn shooting_responds_before_the_server_and_agrees_with_it() {
 
 /// Whether a position is inside the outer walls, and not in a window.
 fn is_inside(at: Vec3) -> bool {
-    at.x.abs() < 16.0 && at.z.abs() < 8.0 && at.y < 0.95
+    (-16.0..24.0).contains(&at.x) && at.z.abs() < 8.0 && at.y < 0.95
 }
 
 /// Moves something on the server, as if it had walked there.
@@ -424,7 +424,7 @@ fn laggy_players_hit_what_they_see() {
     server.world_mut().resource_mut::<RoundsConfig>().health = 1_000_000;
     let mut bait = online(&address, DevOptions::default());
     run_until(&mut [&mut server, &mut bait], "the bait joined", |apps| player_count(apps[1]) == 1);
-    put::<With<Player>>(&mut server, -1.5, -6.5);
+    put::<With<Player>>(&mut server, -1.0, -4.9);
     let mut shooter = online(&address, DevOptions { lag_ms: 200, ..default() });
     take_controls(&mut shooter);
     let apps = &mut [&mut server, &mut bait, &mut shooter];
@@ -437,12 +437,12 @@ fn laggy_players_hit_what_they_see() {
     let me = my_slot(apps[2]);
     // The clocks of a new connection need a few seconds to settle.
     run_for(apps, Duration::from_secs(3));
-    put_player(apps[0], me, -6.0, 7.0);
+    put_player(apps[0], me, -5.8, 7.0);
     give_rifle(apps[0], me);
     run_for(apps, Duration::from_millis(500));
     set_aim(apps[2], true);
-    // From here it walks along the far wall towards the bait.
-    put::<With<Zombie>>(apps[0], -10.5, -6.8);
+    // From here it walks past the far beds towards the bait.
+    put::<With<Zombie>>(apps[0], -10.7, -4.9);
     run_for(apps, Duration::from_millis(700));
 
     set_trigger(apps[2], true);
@@ -531,6 +531,9 @@ fn buying_the_door_opens_it_for_everyone() {
         of_slot::<avian3d::prelude::Position>(apps[1], me).0.x > 6.0
     });
     walk(apps[1], false);
+    // It hangs on the wall to the left.
+    apps[1].world_mut().resource_mut::<LocalLook>().0 = PlayerLook::default();
+    run_for(apps, Duration::from_millis(200));
     tap_until(apps, 1, KeyCode::KeyF, "everyone sees the rifle", |apps| {
         apps.iter_mut().all(|app| of_slot::<Loadout>(app, me).active == WeaponKind::Rifle)
     });
@@ -659,8 +662,8 @@ fn a_teammate_can_help_a_downed_player_up() {
     let apps = &mut [&mut server, &mut victim, &mut helper];
     run_until(apps, "everyone sees both players", |apps| apps.iter_mut().all(|app| player_count(app) == 2));
     let (down, up) = (my_slot(apps[1]), my_slot(apps[2]));
-    put_player(apps[0], down, -8.0, 0.0);
-    put_player(apps[0], up, -8.0, 6.0);
+    put_player(apps[0], down, -6.0, 0.0);
+    put_player(apps[0], up, -6.0, 5.5);
     set_life(apps[0], down, Life::Downed, Vitals { bleed_out: 20.0, ..default() });
     run_until(apps, "everyone sees who is down", |apps| {
         apps.iter_mut().all(|app| of_slot::<Life>(app, down) == Life::Downed)
@@ -850,7 +853,8 @@ fn players_repair_windows_but_cannot_leave_through_them() {
     press(apps[1], KeyCode::KeyW, false);
     for app in &mut apps[..2] {
         let slid = at(app).x - (window.at.x - 2.0);
-        assert!(slid > 4.0, "got stuck after {slid} m");
+        // All the way from one bed to the next.
+        assert!(slid > 3.5, "got stuck after {slid} m");
     }
 
     put_player(apps[0], me, window.at.x, -6.8);

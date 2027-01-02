@@ -1,7 +1,8 @@
-//! The greybox map: a start room (west) and a second room (east), joined by a
-//! doorway that starts out closed. The outer walls have boarded windows, which
+//! The map, an abandoned hospital: a ward in the west, where players start, and
+//! behind a door that starts out closed, a corridor with rooms on both sides. The outer walls have boarded windows, which
 //! zombies climb through (see `windows`). All ground is at y = 0; zombies rely on that.
 
+use crate::props::PROPS;
 use crate::rounds::MatchState;
 use crate::weapons::WeaponKind;
 use crate::windows::{WALL_THICKNESS, WINDOW_SILL, WINDOW_TOP, WINDOW_WIDTH, WINDOWS, Window};
@@ -17,12 +18,13 @@ pub enum Surface {
     Wall,
     /// Above and below a window.
     WindowFrame,
-    /// Marks the doorway between the rooms.
-    DoorFrame,
+    Ceiling,
+    /// Above an opening between rooms.
+    Lintel,
     /// Closes the doorway until someone buys it.
     Door,
-    /// Low enough to jump onto.
-    Crate,
+    /// What `props` are made of, as far as bumping into them goes.
+    Prop,
 }
 
 /// A static axis-aligned box. Not replicated: each side builds the same map.
@@ -43,7 +45,12 @@ impl MapBox {
     }
 }
 
-const WALL_HEIGHT: f32 = 3.0;
+pub const WALL_HEIGHT: f32 = 3.4;
+/// The edges of the building, in the middle of its outer walls.
+const WEST: f32 = -16.25;
+const EAST: f32 = 24.25;
+const SIDE: f32 = 8.25;
+const DOOR_HEIGHT: f32 = 2.3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StationKind {
@@ -67,10 +74,9 @@ pub const STATIONS: [Station; 3] = [
         front: Vec3::Z,
     },
     Station {
-        // Straight ahead when coming through the door.
         kind: StationKind::WallWeapon(WeaponKind::Rifle),
-        at: Vec3::new(7.75, 1.4, -0.5),
-        front: Vec3::NEG_X,
+        at: Vec3::new(6.9, 1.4, -1.6),
+        front: Vec3::Z,
     },
     Station { kind: StationKind::Door, at: Vec3::new(0.0, 1.2, 0.0), front: Vec3::ZERO },
 ];
@@ -84,26 +90,45 @@ pub fn boxes() -> Vec<MapBox> {
         MapBox { center: (min + max) / 2.0, size: max - min, surface }
     };
     let wall = |x, z| b(Wall, x, [0.0, WALL_HEIGHT], z);
-    let low = |x, z| b(Crate, x, [0.0, 0.8], z);
+    let (west, east, side) = (WEST - 0.25, EAST + 0.25, SIDE + 0.25);
     let mut boxes = vec![
-        // One floor for both rooms: a seam in the doorway could trip players.
-        b(Floor, [-16.5, 16.5], [-1.0, 0.0], [-8.5, 8.5]),
+        // One floor for all rooms: a seam in a doorway could trip players.
+        b(Floor, [west, east], [-1.0, 0.0], [-side, side]),
         // Slightly lower, so that the two do not flicker where they overlap.
-        b(Ground, [-45.0, 45.0], [-1.02, -0.02], [-37.0, 37.0]),
-        // The wall between the rooms, with a 2.5 m doorway.
+        b(Ground, [-46.0, 54.0], [-1.02, -0.02], [-38.0, 38.0]),
+        b(Ceiling, [west, east], [WALL_HEIGHT, WALL_HEIGHT + 0.2], [-side, side]),
+        // The wall behind the ward, with a 2.5 m doorway.
         wall([-0.25, 0.25], [-8.0, -1.25]),
         wall([-0.25, 0.25], [1.25, 8.0]),
-        b(DoorFrame, [-0.3, 0.3], [2.3, WALL_HEIGHT], [-1.25, 1.25]),
-        // Start room.
-        wall([-11.0, -10.0], [-4.0, -3.0]),
-        low([-5.0, -3.0], [-5.0, -3.0]),
-        low([-3.5, -2.0], [4.0, 5.5]),
-        // Second room: a dividing wall makes it a corridor and a back area.
-        wall([7.75, 8.25], [-8.0, 2.0]),
-        low([3.0, 5.0], [-4.0, -2.0]),
-        low([11.0, 14.0], [-2.5, -1.5]),
-        low([11.0, 12.5], [4.0, 5.5]),
+        b(Lintel, [-0.25, 0.25], [DOOR_HEIGHT, WALL_HEIGHT], [-1.25, 1.25]),
     ];
+    // Pillars of the ward.
+    for (x, z) in [(-10.2, -3.4), (-4.6, -3.4), (-10.2, 4.3), (-4.6, 4.3)] {
+        boxes.push(wall([x - 0.25, x + 0.25], [z - 0.25, z + 0.25]));
+    }
+    // Walls with openings: along x at a z range, and the other way round.
+    let mut row =
+        |[from, to]: [f32; 2], gaps: &[[f32; 2]], place: &dyn Fn([f32; 2]) -> ([f32; 2], [f32; 2])| {
+            let mut at = from;
+            for gap in gaps {
+                let (x, z) = place([at, gap[0]]);
+                boxes.push(wall(x, z));
+                let (x, z) = place(*gap);
+                boxes.push(b(Lintel, x, [DOOR_HEIGHT, WALL_HEIGHT], z));
+                at = gap[1];
+            }
+            let (x, z) = place([at, to]);
+            boxes.push(wall(x, z));
+        };
+    // Both sides of the corridor.
+    row([0.25, 18.5], &[[2.8, 4.8], [9.4, 11.2], [15.6, 17.4]], &|x| (x, [-1.9, -1.6]));
+    row([0.25, 24.0], &[[3.0, 5.4], [9.6, 12.0], [15.5, 17.7], [20.6, 22.8]], &|x| (x, [1.6, 1.9]));
+    // Pharmacy, operating theatre, waiting area.
+    row([-8.0, -1.9], &[[-5.6, -3.6]], &|z| ([7.6, 7.9], z));
+    row([-8.0, -1.9], &[], &|z| ([18.2, 18.5], z));
+    // Reception, morgue.
+    row([1.9, 8.0], &[[5.0, 7.0]], &|z| ([13.9, 14.2], z));
+    boxes.extend(PROPS.iter().map(|prop| prop.solid()));
     boxes.extend(outer_walls());
     boxes
 }
@@ -111,14 +136,16 @@ pub fn boxes() -> Vec<MapBox> {
 /// The four outer walls, with a gap for each window.
 fn outer_walls() -> Vec<MapBox> {
     let mut boxes = Vec::new();
+    // The long walls include the corners.
+    let (long, short) = ((EAST - WEST + WALL_THICKNESS) / 2.0, SIDE - WALL_THICKNESS / 2.0);
     // The middle of each wall, and half its length.
     for (middle, half) in [
-        (Vec3::new(0.0, 0.0, -8.25), 16.5),
-        (Vec3::new(0.0, 0.0, 8.25), 16.5),
-        (Vec3::new(-16.25, 0.0, 0.0), 8.5),
-        (Vec3::new(16.25, 0.0, 0.0), 8.5),
+        (Vec3::new((WEST + EAST) / 2.0, 0.0, -SIDE), long),
+        (Vec3::new((WEST + EAST) / 2.0, 0.0, SIDE), long),
+        (Vec3::new(WEST, 0.0, 0.0), short),
+        (Vec3::new(EAST, 0.0, 0.0), short),
     ] {
-        let along = if middle.x == 0.0 { Vec3::X } else { Vec3::Z };
+        let along = if middle.z != 0.0 { Vec3::X } else { Vec3::Z };
         let across = Vec3::ONE - along - Vec3::Y;
         // A piece of this wall, `from` and `to` metres from its middle.
         let mut piece = |surface, [from, to]: [f32; 2], [low, high]: [f32; 2]| {
@@ -131,7 +158,7 @@ fn outer_walls() -> Vec<MapBox> {
         let mut gaps: Vec<f32> = WINDOWS
             .iter()
             .filter(|window| (window.at - middle).dot(across) == 0.0)
-            .map(|window| window.at.dot(along))
+            .map(|window| (window.at - middle).dot(along))
             .collect();
         gaps.sort_by(f32::total_cmp);
         let mut from = -half;
@@ -163,7 +190,7 @@ fn barrier(window: &Window) -> impl Bundle {
 }
 
 pub fn door() -> MapBox {
-    MapBox { center: Vec3::new(0.0, 1.15, 0.0), size: Vec3::new(0.3, 2.3, 2.5), surface: Surface::Door }
+    MapBox { center: Vec3::new(0.0, 1.15, 0.0), size: Vec3::new(0.12, 2.3, 2.5), surface: Surface::Door }
 }
 
 /// Feet position for each player slot.
@@ -263,7 +290,7 @@ mod tests {
                 assert!(solid_at(at(side, 1.5)));
             }
         }
-        for corner in [Vec2::new(16.25, 8.25), Vec2::new(-16.25, 8.25), Vec2::new(16.25, -8.25)] {
+        for corner in [Vec2::new(EAST, SIDE), Vec2::new(WEST, SIDE), Vec2::new(EAST, -SIDE)] {
             assert!(solid_at(Vec3::new(corner.x, 1.5, corner.y)));
         }
         // Nobody can buy something and repair a window at the same time.

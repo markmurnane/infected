@@ -64,8 +64,48 @@ game over.
 |---|---|
 | `crates/shared` | Protocol, map, tuning, movement: identical on both sides |
 | `crates/server` | Authoritative game logic, zombies and navmesh (library) and the headless server (binary) |
+| `crates/scenery` | What surfaces are made of, lamps and stains, and the tool that bakes the light |
 | `crates/client` | Rendering, input, prediction; embeds the server library for solo play |
 | `assets/config` | RON tuning files, compiled into both sides |
+
+## The hospital
+
+| What | Where |
+| --- | --- |
+| Walls, doors, openings | `crates/shared/src/map.rs`, windows in `windows.rs` |
+| Furniture that blocks the way | `crates/shared/src/props.rs` |
+| Things that are only looked at | `crates/client/src/props.rs` |
+| Which room has which floor and walls | `crates/scenery/src/rooms.rs` |
+| Lamps | `crates/scenery/src/lamps.rs` |
+| Blood, damp and puddles | `crates/scenery/src/decals.rs` |
+| Fog, exposure, moon, colours | `crates/client/src/lighting.rs` |
+
+The light on walls and floors is calculated ahead of time and stored in
+`assets/lightmap.png`. It is out of date after any change to walls, furniture, room
+materials or lamps, so run one of these, from the repository root:
+
+```
+cargo run -p scenery --features tools -- draft   # noisy, about half a minute
+cargo run -p scenery --features tools -- bake    # final, several minutes
+```
+
+Lamps that flicker, and everything that moves, are lit while playing.
+
+`assets/` holds all textures and models in the size the game uses. To add some, put
+their names into `tools/fetch_assets.py` and run
+
+```
+python3 tools/fetch_assets.py
+cargo run -p scenery --features tools -- import
+cargo run -p scenery --features tools -- paint   # only for stains
+```
+
+Textures and models are from [Poly Haven](https://polyhaven.com), water stains from
+[ambientCG](https://ambientcg.com), all CC0 (public domain). Blood, damp patches and
+puddles are drawn by `crates/scenery/src/paint.rs`.
+
+The first visit takes longer because the browser has to compile the shaders. It keeps
+them for the next time.
 
 ## How zombies work
 

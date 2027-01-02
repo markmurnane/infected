@@ -32,16 +32,17 @@ const fn window(x: f32, z: f32, inward: Vec3) -> Window {
     Window { at: Vec3::new(x, 0.0, z), inward }
 }
 
-pub const WINDOWS: [Window; 7] = [
-    // Start room.
+pub const WINDOWS: [Window; 8] = [
+    // Ward.
     window(-12.0, -8.25, Vec3::Z),
     window(-16.25, 0.0, Vec3::X),
     window(-5.0, 8.25, Vec3::NEG_Z),
-    // Second room.
+    // Pharmacy, operating theatre, the end of the corridor, reception, morgue.
     window(4.0, -8.25, Vec3::Z),
-    window(12.0, -8.25, Vec3::Z),
-    window(16.25, 1.0, Vec3::NEG_X),
-    window(10.0, 8.25, Vec3::NEG_Z),
+    window(13.5, -8.25, Vec3::Z),
+    window(24.25, 0.0, Vec3::NEG_X),
+    window(10.5, 8.25, Vec3::NEG_Z),
+    window(19.0, 8.25, Vec3::NEG_Z),
 ];
 
 impl Window {

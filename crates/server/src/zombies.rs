@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn only_standing_players_are_chased() {
-        let (near, far) = (Vec2::new(-8.0, 0.0), Vec2::new(-14.0, 6.0));
+        let (near, far) = (Vec2::new(-8.0, 0.5), Vec2::new(-13.5, 5.5));
         let (mut world, mut schedule, players) = world(&[near, far], &[Vec2::new(-6.0, 0.0)]);
         run(&mut world, &mut schedule, 2.0);
         assert!(positions(&mut world)[0].distance(near) < 1.2);
@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn a_zombie_walks_through_the_doorway_to_the_player() {
         let player = Vec2::new(-8.0, 3.0);
-        // The far corner of the second room, behind its dividing wall.
+        // The far end of the operating theatre.
         let (mut world, mut schedule, _) = world(&[player], &[Vec2::new(14.8, -6.8)]);
         run(&mut world, &mut schedule, 2.0);
         assert!(positions(&mut world)[0].distance(player) > 5.0, "arrived impossibly fast");
@@ -403,7 +403,7 @@ mod tests {
     fn a_full_crowd_gets_through_the_doorway_without_overlapping() {
         let player = Vec2::new(-8.0, 3.0);
         let crowd: Vec<Vec2> =
-            (0..24).map(|i| Vec2::new(2.0 + (i % 5) as f32, -1.0 + (i / 5) as f32 * 1.2)).collect();
+            (0..24).map(|i| Vec2::new(1.7 + (i % 5) as f32 * 0.85, 2.5 + (i / 5) as f32 * 0.85)).collect();
         let (mut world, mut schedule, _) = world(&[player], &crowd);
         run(&mut world, &mut schedule, 20.0);
         let at = positions(&mut world);
@@ -424,8 +424,8 @@ mod tests {
         // Just behind the wall, but a long way round, against further away in
         // the same room.
         let behind_wall = Vec2::new(-0.8, 7.0);
-        let same_room = Vec2::new(6.0, 7.0);
-        let (mut world, mut schedule, players) = world(&[behind_wall, same_room], &[Vec2::new(0.8, 7.0)]);
+        let same_room = Vec2::new(6.0, 3.0);
+        let (mut world, mut schedule, players) = world(&[behind_wall, same_room], &[Vec2::new(0.7, 6.8)]);
         run(&mut world, &mut schedule, 0.1);
         let target = |world: &mut World| world.query::<&Brain>().single(world).unwrap().target;
         assert_eq!(target(&mut world), Some(players[1]));
@@ -440,19 +440,19 @@ mod tests {
     }
 
     #[test]
-    fn a_player_on_a_crate_is_surrounded() {
-        let on_crate = Vec2::new(-4.0, -4.0);
-        let (mut world, mut schedule, _) = world(&[on_crate], &[Vec2::new(-14.0, 0.0), Vec2::new(4.0, 6.0)]);
+    fn a_player_on_a_desk_is_surrounded() {
+        let on_desk = Vec2::new(-7.6, -0.9);
+        let (mut world, mut schedule, _) = world(&[on_desk], &[Vec2::new(-14.0, 0.0), Vec2::new(4.0, 6.0)]);
         run(&mut world, &mut schedule, 10.0);
         for at in positions(&mut world) {
-            assert!(at.distance(on_crate) < 2.2, "gave up at {at}");
+            assert!(at.distance(on_desk) < 2.2, "gave up at {at}");
         }
     }
 
     #[test]
     fn zombies_come_through_free_windows_of_open_rooms() {
         let mut rng = SmallRng::seed_from_u64(1);
-        let player = Vec2::new(-14.0, 6.0);
+        let player = Vec2::new(-13.5, 5.5);
         let mut windows = |nav: &NavMap| {
             let chosen = (0..300).map(|_| choose_spawn(&[player], &[], nav, &mut rng).unwrap().0);
             chosen.collect::<std::collections::BTreeSet<_>>()

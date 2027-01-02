@@ -71,6 +71,9 @@ mod tests {
     use shared::map::{STATIONS, StationKind, boxes, spawn_point};
     use shared::windows::WINDOWS;
 
+    /// The middle of the desk in the ward.
+    const DESK: Vec2 = Vec2::new(-7.6, -0.9);
+
     #[test]
     fn every_window_leads_to_every_player_spawn_but_not_outside() {
         let nav = NavMap::build(&boxes());
@@ -122,16 +125,24 @@ mod tests {
     }
 
     #[test]
-    fn walls_and_crates_are_not_walkable_but_the_doorway_is() {
+    fn walls_and_props_are_not_walkable_but_the_doorway_is() {
         let nav = NavMap::build(&boxes());
         assert!(nav.contains(Vec2::ZERO));
-        for blocked in [Vec2::new(0.0, 5.0), Vec2::new(-10.5, -3.5), Vec2::new(-4.0, -4.0)] {
+        for blocked in [Vec2::new(0.0, 5.0), Vec2::new(-10.2, -3.4), DESK] {
             assert!(!nav.contains(blocked), "{blocked}");
         }
-        // Someone standing on a crate is still given a reachable spot beside it.
-        let beside = nav.closest(Vec2::new(-4.0, -4.0)).unwrap();
-        assert!(beside.distance(Vec2::new(-4.0, -4.0)) < 1.6);
+        // Someone standing on the desk is still given a reachable spot beside it.
+        let beside = nav.closest(DESK).unwrap();
+        assert!(beside.distance(DESK) < 1.3);
         assert!(nav.route(Vec2::new(4.0, 6.0), beside).is_some());
+        // Nor is anyone safe on top of anything else.
+        for top in boxes().iter().filter(|b| b.surface == Surface::Prop && b.max().y < 1.9) {
+            for (x, z) in (0..=10).flat_map(|x| (0..=10).map(move |z| (x as f32 / 10.0, z as f32 / 10.0))) {
+                let at = top.min().xz() + Vec2::new(x, z) * top.size.xz();
+                let gap = nav.closest(at).unwrap().distance(at);
+                assert!(gap < 1.35, "{at} on {top:?} is {gap} m from any zombie");
+            }
+        }
         // Outside the map there is nothing to walk on.
         assert!(nav.closest(Vec2::new(-30.0, 0.0)).is_none());
     }

@@ -5,6 +5,7 @@ pub mod config;
 pub mod join;
 pub mod map;
 pub mod movement;
+pub mod props;
 pub mod protocol;
 pub mod rounds;
 pub mod shop;

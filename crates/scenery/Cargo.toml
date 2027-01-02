@@ -1,0 +1,23 @@
+[package]
+name = "scenery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The command line tool that prepares everything in assets/.
+tools = ["dep:image"]
+
+[[bin]]
+name = "scenery"
+path = "src/main.rs"
+required-features = ["tools"]
+
+[dependencies]
+bevy.workspace = true
+shared.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }

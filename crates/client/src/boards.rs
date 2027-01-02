@@ -1,7 +1,10 @@
 //! The boards on the windows.
 
 use crate::effects::EffectArt;
+use crate::textures::textured;
+use bevy::math::Affine2;
 use bevy::prelude::*;
+use core::f32::consts::FRAC_PI_2;
 use shared::rounds::MatchState;
 use shared::windows::{BOARDS, WALL_THICKNESS, WINDOW_SILL, WINDOW_TOP, WINDOW_WIDTH, WINDOWS};
 
@@ -19,13 +22,26 @@ pub struct Board {
     fixed: f32,
 }
 
-pub fn spawn_boards(mut commands: Commands, art: Res<EffectArt>) {
+pub fn spawn_boards(
+    mut commands: Commands,
+    art: Res<EffectArt>,
+    assets: Res<AssetServer>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    // Boards run sideways, so the picture of upright ones has to be turned.
+    let turned = Affine2::from_scale_angle_translation(Vec2::new(0.14, 0.9), FRAC_PI_2, Vec2::ZERO);
+    let wood = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.85, 0.8, 0.72),
+        normal_map_texture: None,
+        uv_transform: turned,
+        ..textured(&assets, "old_planks_02")
+    });
     for window in 0..WINDOWS.len() {
         for index in 0..BOARDS {
             commands.spawn((
                 Board { window, index, fixed: 1.0 },
                 Mesh3d(art.cube.clone()),
-                MeshMaterial3d(art.grip.clone()),
+                MeshMaterial3d(wood.clone()),
                 board_pose(window, index, 1.0, true),
             ));
         }
